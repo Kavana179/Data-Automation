@@ -1,0 +1,207 @@
+export interface DatabaseCredentials {
+  type: 'postgresql' | 'sqlserver';
+  host: string;
+  port: string;
+  database: string;
+  username: string;
+  password: string;
+}
+
+export class DatabaseService {
+  private connectedCredentials: DatabaseCredentials | null = null;
+  private readonly API_BASE_URL = '/api';
+
+  async connect(credentials: DatabaseCredentials): Promise<boolean> {
+    // Basic validation - ensure all fields are provided
+    if (!credentials.host || !credentials.port || !credentials.database ||
+        !credentials.username || !credentials.password) {
+      throw new Error('All connection fields are required');
+    }
+
+    // Validate credentials format
+    const isValidFormat = this.validateCredentialsFormat(credentials);
+    if (!isValidFormat) {
+      throw new Error('Invalid connection credentials format');
+    }
+
+    try {
+      // Make API call to test database connection
+      const response = await fetch(`${this.API_BASE_URL}/test-connection`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(credentials),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Connection failed');
+      }
+
+      // Store the connected credentials
+      this.connectedCredentials = credentials;
+
+      console.log(`Successfully connected to ${credentials.type} database: ${credentials.database} at ${credentials.host}:${credentials.port}`);
+      return true;
+
+    } catch (error) {
+      console.error('Database connection error:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to connect to database API');
+    }
+  }
+
+  private validateCredentialsFormat(credentials: DatabaseCredentials): boolean {
+    // Basic format validation
+    const hostRegex = /^[\w.-]+$/;
+    const portRegex = /^\d{1,5}$/;
+    const dbRegex = /^[\w_-]+$/;
+    const userRegex = /^[\w_-]+$/;
+
+    return (
+      hostRegex.test(credentials.host) &&
+      portRegex.test(credentials.port) &&
+      parseInt(credentials.port) > 0 && parseInt(credentials.port) <= 65535 &&
+      dbRegex.test(credentials.database) &&
+      userRegex.test(credentials.username) &&
+      credentials.password.length > 0
+    );
+  }
+
+  async disconnect(): Promise<void> {
+    // Simulate disconnect delay
+    await new Promise(resolve => setTimeout(resolve, 200));
+    this.connectedCredentials = null;
+  }
+
+  async testConnection(): Promise<boolean> {
+    if (!this.connectedCredentials) {
+      return false;
+    }
+
+    // Simulate connection test
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return true;
+  }
+
+  getConnectedCredentials(): DatabaseCredentials | null {
+    return this.connectedCredentials;
+  }
+
+  async getTables(credentials: DatabaseCredentials): Promise<string[]> {
+    try {
+      // Make API call to fetch tables from the database
+      const response = await fetch(`${this.API_BASE_URL}/get-tables`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(credentials),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to fetch tables');
+      }
+
+      return result.tables || [];
+
+    } catch (error) {
+      console.error('Error fetching tables:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to fetch tables from database API');
+    }
+  }
+
+  async getTableData(credentials: DatabaseCredentials, tableName: string, limit: number = 100): Promise<{
+    tableName: string;
+    columns: { name: string; type: string }[];
+    data: any[];
+    rowCount: number;
+  }> {
+    try {
+      // Make API call to fetch table data
+      const response = await fetch(`${this.API_BASE_URL}/get-table-data`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...credentials,
+          tableName,
+          limit
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to fetch table data');
+      }
+
+      return result;
+
+    } catch (error) {
+      console.error('Error fetching table data:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to fetch table data from database API');
+    }
+  }
+
+  async executeQuery(credentials: DatabaseCredentials, query: string): Promise<{
+    query: string;
+    columns: string[];
+    data: any[];
+    rowCount: number;
+    rowsAffected: number;
+  }> {
+    try {
+      // Make API call to execute custom query
+      const response = await fetch(`${this.API_BASE_URL}/execute-query`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...credentials,
+          query
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to execute query');
+      }
+
+      return result;
+
+    } catch (error) {
+      console.error('Error executing query:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to execute query');
+    }
+  }
+}
+
+// Singleton instance
+export const databaseService = new DatabaseService();
