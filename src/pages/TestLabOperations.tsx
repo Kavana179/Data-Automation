@@ -3,9 +3,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowLeft, Play, TestTube, Database, CheckCircle, XCircle } from "lucide-react";
+import { ArrowLeft, Play, TestTube, Database, CheckCircle, XCircle, Loader2 } from "lucide-react";
+import DataPreview from "@/components/DataPreview";
 import { useDatabase } from "@/lib/DatabaseContext";
 import { databaseService } from "@/lib/database";
+import { tryCustomerIdComparison } from "@/lib/comparison";
 import { useToast } from "@/hooks/use-toast";
 
 interface TestCaseOption {
@@ -19,13 +21,15 @@ interface TestCaseOption {
   sourceQuery: string;
   targetQuery: string;
   description: string;
+  hasQueries: boolean;
 }
 
 const TestLabOperations = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
-  const { projects, sourceConnection, targetConnection, addTestReport } = useDatabase();
+  const { projects, sourceConnection, targetConnection, addTestReport, lastMigrationSummary } = useDatabase();
+  const preselectedTestCaseId = searchParams.get("testCaseId") || "";
 
   const fromTestCases = searchParams.get('from') === 'testcases';
   const projectId = searchParams.get('projectId');
@@ -47,33 +51,44 @@ const TestLabOperations = () => {
       differences?: string[];
     };
   } | null>(null);
+  const [validatingLatestMigration, setValidatingLatestMigration] = useState(false);
 
   useEffect(() => {
-    // Load all test cases from all projects and modules
-    const allTestCases: TestCaseOption[] = [];
+    const readyCases: TestCaseOption[] = [];
+    const draftCases: TestCaseOption[] = [];
 
     projects.forEach(project => {
       project.modules.forEach(module => {
         module.testCases.forEach(testCase => {
-          if (testCase.sourceQuery && testCase.targetQuery) {
-            allTestCases.push({
-              id: testCase.id,
-              name: testCase.name,
-              testCaseId: testCase.testCaseId,
-              projectId: project.id,
-              moduleId: module.id,
-              projectName: project.name,
-              moduleName: module.name,
-              sourceQuery: testCase.sourceQuery,
-              targetQuery: testCase.targetQuery,
-              description: testCase.description
-            });
+          const hasQueries = Boolean(
+            (testCase.sourceQuery && testCase.targetQuery) ||
+            testCase.lastMigrationTimestamp ||
+            testCase.migrationHistoryId
+          );
+          const option: TestCaseOption = {
+            id: testCase.id,
+            name: testCase.name,
+            testCaseId: testCase.testCaseId,
+            projectId: project.id,
+            moduleId: module.id,
+            projectName: project.name,
+            moduleName: module.name,
+            sourceQuery: testCase.sourceQuery || "",
+            targetQuery: testCase.targetQuery || "",
+            description: testCase.description,
+            hasQueries
+          };
+
+          if (hasQueries) {
+            readyCases.push(option);
+          } else {
+            draftCases.push(option);
           }
         });
       });
     });
 
-    setTestCases(allTestCases);
+    setTestCases([...readyCases, ...draftCases]);
   }, [projects]);
 
   useEffect(() => {
@@ -83,8 +98,33 @@ const TestLabOperations = () => {
     setExecutionResults(null); // Clear previous results
   }, [selectedTestCaseId, testCases]);
 
+  useEffect(() => {
+    if (!preselectedTestCaseId || selectedTestCaseId) return;
+    if (testCases.some(tc => tc.id === preselectedTestCaseId)) {
+      setSelectedTestCaseId(preselectedTestCaseId);
+    }
+  }, [preselectedTestCaseId, selectedTestCaseId, testCases]);
+
   const executeTestCase = async () => {
-    if (!selectedTestCase || !sourceConnection || !targetConnection) return;
+    if (!selectedTestCase) return;
+
+    if (!selectedTestCase.hasQueries || !selectedTestCase.sourceQuery || !selectedTestCase.targetQuery) {
+      toast({
+        title: "Incomplete test case",
+        description: "Please configure both source and target queries before running this test.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!sourceConnection || !targetConnection) {
+      toast({
+        title: "Database disconnected",
+        description: "Connect to both databases before running the test.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     setExecuting(true);
     setExecutionResults(null);
@@ -175,7 +215,75 @@ const TestLabOperations = () => {
     }
   };
 
+  const validateLatestMigration = () => {
+    if (!lastMigrationSummary) return;
+
+    setValidatingLatestMigration(true);
+
+    try {
+      const previewResults = {
+        data: lastMigrationSummary.preview,
+        rowCount: lastMigrationSummary.preview.length
+      };
+
+      const snapshotResults = {
+        data: lastMigrationSummary.targetSnapshot,
+        rowCount: lastMigrationSummary.targetSnapshot.length
+      };
+
+      const comparison = compareResults(previewResults, snapshotResults);
+
+      const results = {
+        sourceResult: previewResults,
+        targetResult: snapshotResults,
+        comparison: {
+          ...comparison,
+          executionTimestamp: new Date().toISOString()
+        }
+      };
+
+      setExecutionResults(results);
+
+      addTestReport({
+        testName: `Migration Validation: ${lastMigrationSummary.sourceTable} → ${lastMigrationSummary.targetTable}`,
+        projectName: 'Migration Workflow',
+        moduleName: 'Latest Migration',
+        operation: 'Migration Validation',
+        sqlExecuted: `Preview rows vs target snapshot (${lastMigrationSummary.historyId || 'migration'})`,
+        sourceResult: previewResults,
+        targetResult: snapshotResults,
+        status: comparison.status,
+        executionTimestamp: results.comparison.executionTimestamp,
+        errorLog: comparison.error,
+        testCaseId: lastMigrationSummary.historyId
+      });
+
+      toast({
+        title: `Migration Validation ${comparison.status}`,
+        description: `Compared ${previewResults.rowCount} preview rows with ${snapshotResults.rowCount} target rows.`,
+      });
+    } catch (error) {
+      console.error('Migration validation failed:', error);
+      toast({
+        title: "Migration Validation Failed",
+        description: error instanceof Error ? error.message : "Unknown error occurred",
+        variant: "destructive",
+      });
+    } finally {
+      setValidatingLatestMigration(false);
+    }
+  };
+
   const compareResults = (sourceResults: any, targetResults: any) => {
+    const timestamp = new Date().toISOString();
+    const customerComparison = tryCustomerIdComparison(sourceResults?.data ?? [], targetResults?.data ?? []);
+    if (customerComparison) {
+      return {
+        ...customerComparison,
+        executionTimestamp: timestamp
+      };
+    }
+
     try {
       // For aggregate queries (single row, single column)
       if (sourceResults.data.length === 1 && targetResults.data.length === 1 &&
@@ -225,8 +333,10 @@ const TestLabOperations = () => {
     } catch (error) {
       return {
         status: 'FAIL' as const,
+        differences: undefined,
         error: error instanceof Error ? error.message : 'Comparison failed'
       };
+
     }
   };
 
@@ -244,6 +354,66 @@ const TestLabOperations = () => {
           </p>
         </div>
 
+        {/* Latest Migration Snapshot */}
+        {lastMigrationSummary ? (
+          <Card className="p-6 mb-6 bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <TestTube className="h-4 w-4" />
+                Latest Migration ({new Date(lastMigrationSummary.timestamp).toLocaleString()})
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={validateLatestMigration}
+                disabled={validatingLatestMigration}
+                className="gap-2"
+              >
+                {validatingLatestMigration ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Validating...
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4" />
+                    Validate Latest Migration
+                  </>
+                )}
+              </Button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm text-muted-foreground">
+              <div>
+                <div className="text-xs uppercase tracking-wide">Source</div>
+                <div className="font-medium text-foreground">{lastMigrationSummary.sourceTable}</div>
+              </div>
+              <div>
+                <div className="text-xs uppercase tracking-wide">Target</div>
+                <div className="font-medium text-foreground">{lastMigrationSummary.targetTable}</div>
+              </div>
+              <div>
+                <div className="text-xs uppercase tracking-wide">Rows Migrated</div>
+                <div className="font-medium text-foreground">{lastMigrationSummary.rowsMigrated}</div>
+              </div>
+              <div>
+                <div className="text-xs uppercase tracking-wide">Mappings</div>
+                <div className="font-medium text-foreground">{lastMigrationSummary.columnMappings.length}</div>
+              </div>
+            </div>
+            <div className="mt-4 text-xs text-muted-foreground space-y-1">
+              <p>
+                Preview rows: {lastMigrationSummary.preview.length} •
+                Target snapshot: {lastMigrationSummary.targetSnapshot.length}
+              </p>
+              <p className="text-foreground">ID: {lastMigrationSummary.historyId || lastMigrationSummary.id}</p>
+            </div>
+          </Card>
+        ) : (
+          <Card className="p-6 mb-6 border border-dashed border-slate-300 text-slate-600 text-sm">
+            Run a migration first to unlock the automated validation workflow in this lab.
+          </Card>
+        )}
+
         {/* Test Case Selection */}
         <Card className="p-6 mb-6">
           <div className="space-y-4">
@@ -254,11 +424,12 @@ const TestLabOperations = () => {
                   <SelectValue placeholder="Choose a test case to execute" />
                 </SelectTrigger>
                 <SelectContent>
-                  {testCases.map((testCase) => (
-                    <SelectItem key={testCase.id} value={testCase.id}>
-                      {testCase.testCaseId} - {testCase.name} ({testCase.projectName} / {testCase.moduleName})
-                    </SelectItem>
-                  ))}
+                {testCases.map((testCase) => (
+                  <SelectItem key={testCase.id} value={testCase.id}>
+                    {testCase.testCaseId} - {testCase.name} ({testCase.projectName} / {testCase.moduleName})
+                    {!testCase.hasQueries && " (needs queries)"}
+                  </SelectItem>
+                ))}
                 </SelectContent>
               </Select>
             </div>
@@ -295,6 +466,12 @@ const TestLabOperations = () => {
                     <pre className="bg-muted p-3 rounded-md text-xs overflow-x-auto">{selectedTestCase.targetQuery}</pre>
                   </div>
                 </div>
+                {!selectedTestCase.hasQueries && (
+                  <p className="text-xs text-amber-600">
+                    This test case is still a draft. Once the migration generates source and target queries you can
+                    execute it here.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -319,33 +496,15 @@ const TestLabOperations = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-4">
-              <div className="space-y-2">
-                <h4 className="font-medium text-sm text-muted-foreground flex items-center gap-2">
-                  <Database className="h-4 w-4" />
-                  Source Result ({executionResults.sourceResult?.rowCount || 0} rows)
-                </h4>
-                <div className="p-3 bg-muted rounded-md max-h-64 overflow-y-auto">
-                  {executionResults.sourceResult ? (
-                    <pre className="text-xs">{JSON.stringify(executionResults.sourceResult.data, null, 2)}</pre>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">No data</p>
-                  )}
-                </div>
-              </div>
-              <div className="space-y-2">
-                <h4 className="font-medium text-sm text-muted-foreground flex items-center gap-2">
-                  <Database className="h-4 w-4" />
-                  Target Result ({executionResults.targetResult?.rowCount || 0} rows)
-                </h4>
-                <div className="p-3 bg-muted rounded-md max-h-64 overflow-y-auto">
-                  {executionResults.targetResult ? (
-                    <pre className="text-xs">{JSON.stringify(executionResults.targetResult.data, null, 2)}</pre>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">No data</p>
-                  )}
-                </div>
-              </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-4">
+              <DataPreview
+                title="Source Result"
+                data={executionResults.sourceResult?.data ?? []}
+              />
+              <DataPreview
+                title="Target Result"
+                data={executionResults.targetResult?.data ?? []}
+              />
             </div>
 
             {executionResults.comparison.error && (
@@ -391,7 +550,13 @@ const TestLabOperations = () => {
           </Button>
           <Button
             size="lg"
-            disabled={!selectedTestCase || executing || !sourceConnection || !targetConnection}
+            disabled={
+              !selectedTestCase ||
+              executing ||
+              !sourceConnection ||
+              !targetConnection ||
+              !selectedTestCase.hasQueries
+            }
             onClick={executeTestCase}
             className="gap-2"
           >

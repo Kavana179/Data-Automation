@@ -25,7 +25,7 @@ const Home = () => {
       <div className="max-w-7xl mx-auto px-6 py-8">
         {/* Header */}
         <div className="mb-12 text-center">
-          <h1 className="text-4xl font-bold text-foreground mb-4">Data Weaver Suite</h1>
+          <h1 className="text-4xl font-bold text-foreground mb-4">QFast Data Automation</h1>
           <p className="text-xl text-muted-foreground">
             Configure your data migration workflow
           </p>

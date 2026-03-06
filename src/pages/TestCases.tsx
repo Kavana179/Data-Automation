@@ -281,6 +281,24 @@ const TestCases = () => {
                         </td>
                         <td className="border border-gray-200 px-4 py-3">
                           <p className="text-gray-600 text-sm">{testCase.description}</p>
+                          {testCase.lastMigrationTimestamp && (
+                            <div className="mt-2 text-xs text-gray-500">
+                              <p>Last ETL: {new Date(testCase.lastMigrationTimestamp).toLocaleString()}</p>
+                              <div className="flex items-center gap-2 mt-1">
+                                <span className="text-xs text-muted-foreground">
+                                  Preview rows: {testCase.lastMigrationPreview?.length ?? 0} • Snapshot rows: {testCase.lastMigrationTargetSnapshot?.length ?? 0}
+                                </span>
+                                <Button
+                                  variant="ghost"
+                                  className="text-blue-600 hover:text-blue-800 p-0"
+                                  size="sm"
+                                  onClick={() => navigate(`/migration?testCaseId=${testCase.id}`)}
+                                >
+                                  Review ETL
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                         </td>
                         <td className="border border-gray-200 px-4 py-3">
                           <span className="font-mono text-xs text-blue-900 bg-blue-50 px-2 py-1 rounded">{testCase.testCaseId}</span>

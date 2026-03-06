@@ -7,6 +7,33 @@ export interface DatabaseCredentials {
   password: string;
 }
 
+export interface MigrationResult {
+  success: boolean;
+  message: string;
+  sourceTable: string;
+  targetTable: string;
+  sourceRows: number;
+  rowsMigrated: number;
+  columnMappings: number;
+  transformations: number;
+  migratedData: Record<string, any>[];
+  historyId?: string;
+}
+
+export interface MigrationHistoryItem {
+  id: string;
+  timestamp: string;
+  sourceTable: string;
+  targetTable: string;
+  sourceRows: number;
+  rowsMigrated: number;
+  columnMappings: number;
+  transformations: number;
+  status: 'success' | 'error' | 'no_data';
+  message: string;
+  preview: Record<string, any>[];
+}
+
 export class DatabaseService {
   private connectedCredentials: DatabaseCredentials | null = null;
   private readonly API_BASE_URL = '/api';
@@ -199,6 +226,107 @@ export class DatabaseService {
       }
 
       throw new Error('Network error: Unable to execute query');
+    }
+  }
+
+  async getTableSchema(credentials: DatabaseCredentials, tableName: string): Promise<{
+    tableName: string;
+    columns: { name: string; type: string; nullable: boolean; default: any }[];
+  }> {
+    try {
+      const response = await fetch(`${this.API_BASE_URL}/get-table-schema`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...credentials,
+          tableName
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to fetch table schema');
+      }
+
+      return result;
+
+    } catch (error) {
+      console.error('Error fetching table schema:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to fetch table schema');
+    }
+  }
+
+  async executeMigration(credentials: DatabaseCredentials, migration: {
+    sourceTable: string;
+    targetTable: string;
+    columnMappings: {
+      sourceColumn: string;
+      targetColumn: string;
+      transform?: {
+        type: 'split' | 'concat' | 'uppercase' | 'lowercase' | 'trim' | 'substring' | 'typecast' | 'constant' | 'conditional' | 'sort_asc' | 'sort_desc';
+        [key: string]: any;
+      };
+    }[];
+    batchSize?: number;
+    clearTarget?: boolean;
+  }): Promise<MigrationResult> {
+    try {
+      const response = await fetch(`${this.API_BASE_URL}/execute-migration`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...credentials,
+          ...migration
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Migration failed');
+      }
+
+      return result;
+
+    } catch (error) {
+      console.error('Migration error:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to execute migration');
+    }
+  }
+
+  async getMigrationHistory(): Promise<{ history: MigrationHistoryItem[] }> {
+    try {
+      const response = await fetch(`${this.API_BASE_URL}/migration-history`);
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to fetch migration history');
+      }
+
+      return result;
+    } catch (error) {
+      console.error('Error fetching migration history:', error);
+
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Network error: Unable to fetch migration history');
     }
   }
 }

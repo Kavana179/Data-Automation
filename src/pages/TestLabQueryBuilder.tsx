@@ -10,6 +10,7 @@ import { ArrowLeft, Play, TestTube } from "lucide-react";
 import { useDatabase } from "@/lib/DatabaseContext";
 import { databaseService } from "@/lib/database";
 import { useToast } from "@/hooks/use-toast";
+import { tryCustomerIdComparison } from "@/lib/comparison";
 
 const TestLabQueryBuilder = () => {
   const location = useLocation();
@@ -422,6 +423,16 @@ const TestLabQueryBuilder = () => {
 
   const compareResults = (sourceResults: any, targetResults: any) => {
     const timestamp = new Date().toISOString();
+    const customerComparison = tryCustomerIdComparison(sourceResults?.data ?? [], targetResults?.data ?? []);
+    if (customerComparison) {
+      return {
+        sourceResult: sourceResults.data,
+        targetResult: targetResults.data,
+        status: customerComparison.status,
+        executionTimestamp: timestamp,
+        error: undefined
+      };
+    }
 
     try {
       // For aggregate queries (single row, single column)

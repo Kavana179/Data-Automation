@@ -25,6 +25,8 @@ import TestLabOperations from "./pages/TestLabOperations";
 import TestLabQueryBuilder from "./pages/TestLabQueryBuilder";
 import Operations from "./pages/Operations";
 import Settings from "./pages/Settings";
+import Migration from "./pages/Migration";
+import TransformAssistant from "./pages/TransformAssistant";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -45,7 +47,7 @@ const App = () => (
                     <Menu className="h-5 w-5" />
                   </SidebarTrigger>
                   <div className="flex items-center justify-between w-full">
-                    <h3 className="text-xl font-semibold text-foreground">Data Weaver Suite</h3>
+                    <h3 className="text-xl font-semibold text-foreground">QFast Data Automation</h3>
                   </div>
                 </header>
                 <main className="flex-1">
@@ -69,6 +71,8 @@ const App = () => (
                     <Route path="/test-lab-operations" element={<TestLabOperations />} />
                     <Route path="/test-lab-query-builder" element={<TestLabQueryBuilder />} />
                     <Route path="/operations" element={<Operations />} />
+                    <Route path="/migration" element={<Migration />} />
+                    <Route path="/transform-assistant" element={<TransformAssistant />} />
                     <Route path="/settings" element={<Settings />} />
                     <Route path="*" element={<NotFound />} />
                   </Routes>

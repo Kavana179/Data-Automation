@@ -3,7 +3,7 @@ import { DatabaseCredentials } from './database';
 
 export type { DatabaseCredentials };
 
-interface TestCase {
+export interface TestCase {
   id: string;
   name: string;
   description: string;
@@ -26,6 +26,10 @@ interface TestCase {
   resultData?: any[];
   generatedQuery?: string;
   queryResults?: any;
+  migrationHistoryId?: string;
+  lastMigrationTimestamp?: string;
+  lastMigrationPreview?: any[];
+  lastMigrationTargetSnapshot?: any[];
   // Enhanced WHERE operation fields
   whereColumn?: string;
   whereOperator?: '=' | '<' | '>' | 'LIKE' | 'IN';
@@ -74,6 +78,25 @@ interface Project {
   modules: Module[];
 }
 
+interface MigrationSummary {
+  id: string;
+  timestamp: string;
+  sourceTable: string;
+  targetTable: string;
+  rowsMigrated: number;
+  columnMappings: {
+    sourceColumn: string;
+    targetColumn: string;
+    transform?: {
+      type: string;
+      [key: string]: any;
+    };
+  }[];
+  preview: any[];
+  targetSnapshot: any[];
+  historyId?: string;
+}
+
 interface DatabaseContextType {
   // Project and module
   projects: Project[];
@@ -106,7 +129,7 @@ interface DatabaseContextType {
   addModule: (projectId: string, module: Omit<Module, 'id' | 'createdAt' | 'createdBy' | 'status' | 'testCases'>) => void;
   updateModule: (projectId: string, moduleId: string, updates: Partial<Module>) => void;
   deleteModule: (projectId: string, moduleId: string) => void;
-  addTestCase: (projectId: string, moduleId: string, testCase: Omit<TestCase, 'id' | 'testCaseId' | 'createdAt' | 'createdBy' | 'status'>) => void;
+  addTestCase: (projectId: string, moduleId: string, testCase: Omit<TestCase, 'id' | 'testCaseId' | 'createdAt' | 'createdBy' | 'status'>) => TestCase | null;
   updateTestCase: (projectId: string, moduleId: string, testCaseId: string, updates: Partial<TestCase>) => void;
   deleteTestCase: (projectId: string, moduleId: string, testCaseId: string) => void;
   setProject: (project: string) => void; // for backward compatibility
@@ -132,7 +155,11 @@ interface DatabaseContextType {
   testReports: TestReport[];
   setTestReports: (reports: TestReport[]) => void;
   addTestReport: (report: Omit<TestReport, 'id'>) => void;
+  lastMigrationSummary: MigrationSummary | null;
+  setLastMigrationSummary: (summary: MigrationSummary | null) => void;
 }
+
+export type { MigrationSummary };
 
 const DatabaseContext = createContext<DatabaseContextType | undefined>(undefined);
 
@@ -191,6 +218,7 @@ export const DatabaseProvider: React.FC<DatabaseProviderProps> = ({ children }) 
   const [resultData, setResultData] = useState<any[]>([]);
   // Test reports
   const [testReports, setTestReportsState] = useState<TestReport[]>(() => loadFromStorage('dataWeaver_testReports', []));
+  const [lastMigrationSummary, setLastMigrationSummaryState] = useState<MigrationSummary | null>(() => loadFromStorage('dataWeaver_lastMigrationSummary', null));
 
   const setTestReports = (value: TestReport[]) => {
     setTestReportsState(value);
@@ -203,6 +231,15 @@ export const DatabaseProvider: React.FC<DatabaseProviderProps> = ({ children }) 
       id: Date.now().toString()
     };
     setTestReports([...testReports, report]);
+  };
+
+  const setLastMigrationSummary = (value: MigrationSummary | null) => {
+    setLastMigrationSummaryState(value);
+    if (value) {
+      localStorage.setItem('dataWeaver_lastMigrationSummary', JSON.stringify(value));
+    } else {
+      localStorage.removeItem('dataWeaver_lastMigrationSummary');
+    }
   };
 
   const setTestDescription = (value: string) => {
@@ -287,12 +324,19 @@ export const DatabaseProvider: React.FC<DatabaseProviderProps> = ({ children }) 
         createdAt: new Date().toLocaleDateString(),
         createdBy: 'System',
         status: 'Active'
+        ,
+        migrationHistoryId: newTestCase.migrationHistoryId,
+        lastMigrationTimestamp: newTestCase.lastMigrationTimestamp,
+        lastMigrationPreview: newTestCase.lastMigrationPreview || [],
+        lastMigrationTargetSnapshot: newTestCase.lastMigrationTargetSnapshot || []
       };
       setProjects(projects.map(p => p.id === projectId ? {
         ...p,
         modules: p.modules.map(m => m.id === moduleId ? { ...m, testCases: [...m.testCases, testCase] } : m)
       } : p));
+      return testCase;
     }
+    return null;
   };
 
   const updateModule = (projectId: string, moduleId: string, updates: Partial<Module>) => {
@@ -394,6 +438,8 @@ export const DatabaseProvider: React.FC<DatabaseProviderProps> = ({ children }) 
         testReports,
         setTestReports,
         addTestReport,
+        lastMigrationSummary,
+        setLastMigrationSummary,
       }}
     >
       {children}

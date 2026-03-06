@@ -7,7 +7,15 @@ import { useDatabase } from "@/lib/DatabaseContext";
 
 const Result = () => {
   const navigate = useNavigate();
-  const { sourceQueryResults, targetQueryResults, testLabQueryResults, sourceConnection, targetConnection, testReports } = useDatabase();
+  const {
+    sourceQueryResults,
+    targetQueryResults,
+    testLabQueryResults,
+    sourceConnection,
+    targetConnection,
+    testReports,
+    lastMigrationSummary
+  } = useDatabase();
   const [currentPage, setCurrentPage] = useState(0);
   const reportsPerPage = 10;
 
@@ -21,6 +29,66 @@ const Result = () => {
             View the results from your executed queries.
           </p>
         </div>
+
+        {/* Latest Migration */}
+        {lastMigrationSummary && (
+          <Card className="p-6 mb-8">
+            <div className="flex items-center justify-between gap-4 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="h-12 w-12 rounded-lg bg-blue-100 flex items-center justify-center">
+                  <TestTube className="h-6 w-6 text-blue-600" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-semibold text-foreground">Latest migration</h2>
+                  <p className="text-xs text-muted-foreground">
+                    History ID: {lastMigrationSummary.historyId || lastMigrationSummary.id}
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate("/migration")}
+                >
+                  Review migration
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => navigate("/test-lab-operations")}
+                >
+                  Validate in Test Lab
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-sm text-muted-foreground">
+              <div>
+                <div className="text-[0.65rem] uppercase tracking-[0.2em] text-slate-400">Source</div>
+                <p className="font-medium text-foreground">{lastMigrationSummary.sourceTable}</p>
+              </div>
+              <div>
+                <div className="text-[0.65rem] uppercase tracking-[0.2em] text-slate-400">Target</div>
+                <p className="font-medium text-foreground">{lastMigrationSummary.targetTable}</p>
+              </div>
+              <div>
+                <div className="text-[0.65rem] uppercase tracking-[0.2em] text-slate-400">Rows migrated</div>
+                <p className="font-medium text-foreground">{lastMigrationSummary.rowsMigrated}</p>
+              </div>
+              <div>
+                <div className="text-[0.65rem] uppercase tracking-[0.2em] text-slate-400">Mappings</div>
+                <p className="font-medium text-foreground">{lastMigrationSummary.columnMappings.length}</p>
+              </div>
+            </div>
+            <div className="mt-4 text-xs text-muted-foreground grid grid-cols-1 md:grid-cols-2 gap-3">
+              <p>Preview rows: {lastMigrationSummary.preview.length}</p>
+              <p>Target snapshot rows: {lastMigrationSummary.targetSnapshot.length}</p>
+            </div>
+            <p className="text-xs text-muted-foreground mt-3">
+              Executed {new Date(lastMigrationSummary.timestamp).toLocaleString()}
+            </p>
+          </Card>
+        )}
 
         {/* Test Reports */}
         {testReports.length > 0 && (

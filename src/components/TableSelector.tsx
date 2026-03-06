@@ -108,3 +108,4 @@ const TableSelector = ({ type, tables, onTableSelect, selectedTables }: TableSel
 };
 
 export default TableSelector;
+
