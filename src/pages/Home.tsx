@@ -2,192 +2,192 @@ import { useNavigate } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Database, Target, BarChart3, FileText, Settings, TestTube, FolderOpen, ArrowRight } from "lucide-react";
+import { BarChart3, FileText, Settings, TestTube, FolderOpen, ArrowRight, Sparkles, LayoutGrid } from "lucide-react";
 import { useDatabase } from "@/lib/DatabaseContext";
+
+type WorkflowBlock = {
+  id: string;
+  title: string;
+  description: string;
+  phase: string;
+  icon: typeof FileText;
+  route?: string;
+  cta?: string;
+  disabled?: boolean;
+  shellClass: string;
+  iconClass: string;
+  badgeClass: string;
+  arrowClass: string;
+};
 
 const Home = () => {
   const navigate = useNavigate();
-  const { project, module, sourceConnection, targetConnection, testDescription } = useDatabase();
+  const { project, module, testDescription } = useDatabase();
 
-  const getStatusBadge = (status: 'in-progress' | 'completed' | 'pending') => {
-    switch (status) {
-      case 'in-progress':
-        return <Badge variant="secondary">In Progress</Badge>;
-      case 'completed':
-        return <Badge variant="default">Completed</Badge>;
-      case 'pending':
-        return <Badge variant="outline">Pending</Badge>;
+  const projectReady = Boolean(project && module);
+
+  const workflowBlocks: WorkflowBlock[] = [
+    {
+      id: "feasibility",
+      title: "Requirements & Feasibility Analysis",
+      description: "Define requirements, assess feasibility, and validate automation scope",
+      phase: "Phase 1",
+      icon: FileText,
+      disabled: true,
+      shellClass: "from-slate-100 via-slate-50 to-white border-slate-200",
+      iconClass: "bg-slate-700",
+      badgeClass: "bg-slate-200 text-slate-700 hover:bg-slate-200",
+      arrowClass: "text-slate-500"
+    },
+    {
+      id: "planning",
+      title: "Automation Planning",
+      description: "Create projects, define modules, and organize test cases structure",
+      phase: "Phase 2",
+      icon: FolderOpen,
+      route: "/planning",
+      shellClass: "from-cyan-50 via-sky-50 to-white border-cyan-200",
+      iconClass: "bg-cyan-600",
+      badgeClass: "bg-cyan-100 text-cyan-700 hover:bg-cyan-100",
+      arrowClass: "text-cyan-600"
+    },
+    {
+      id: "development",
+      title: "Automation Development",
+      description: "Build test steps, create automation scripts, and develop test cases",
+      phase: "Phase 3",
+      icon: Settings,
+      route: "/development",
+      cta: "Start Development",
+      disabled: !projectReady,
+      shellClass: "from-emerald-50 via-green-50 to-white border-emerald-200",
+      iconClass: "bg-emerald-600",
+      badgeClass: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+      arrowClass: "text-emerald-600"
+    },
+    {
+      id: "test-lab",
+      title: "Test Lab",
+      description: "Execute test suites, run automation scripts, and monitor test runs",
+      phase: "Phase 4",
+      icon: TestTube,
+      route: "/test-lab-operations",
+      cta: "Enter Test Lab",
+      shellClass: "from-amber-50 via-orange-50 to-white border-amber-200",
+      iconClass: "bg-amber-600",
+      badgeClass: "bg-amber-100 text-amber-700 hover:bg-amber-100",
+      arrowClass: "text-amber-600"
+    },
+    {
+      id: "reporting",
+      title: "Reporting",
+      description: "View execution results, generate reports, and analyze test outcomes",
+      phase: "Phase 5",
+      icon: BarChart3,
+      route: "/result",
+      cta: "View Reports",
+      shellClass: "from-rose-50 via-red-50 to-white border-rose-200",
+      iconClass: "bg-rose-600",
+      badgeClass: "bg-rose-100 text-rose-700 hover:bg-rose-100",
+      arrowClass: "text-rose-600"
+    },
+    {
+      id: "maintenance",
+      title: "Maintenance",
+      description: "Update tests, maintain scripts, and manage automation framework",
+      phase: "Phase 6",
+      icon: Settings,
+      disabled: true,
+      shellClass: "from-zinc-100 via-zinc-50 to-white border-zinc-200",
+      iconClass: "bg-zinc-600",
+      badgeClass: "bg-zinc-200 text-zinc-700 hover:bg-zinc-200",
+      arrowClass: "text-zinc-500"
     }
-  };
+  ];
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-12 text-center">
-          <h1 className="text-4xl font-bold text-foreground mb-4">QFast Data Automation</h1>
-          <p className="text-xl text-muted-foreground">
-            Configure your data migration workflow
-          </p>
+    <div className="min-h-screen bg-background relative overflow-hidden">
+      <div className="pointer-events-none absolute -top-24 -left-24 h-72 w-72 rounded-full bg-cyan-400/20 blur-3xl" />
+      <div className="pointer-events-none absolute top-40 -right-20 h-80 w-80 rounded-full bg-emerald-400/15 blur-3xl" />
+
+      <div className="max-w-7xl mx-auto px-6 py-8 relative z-10">
+        <div className="mb-10 rounded-2xl border border-border/30 bg-white/70 backdrop-blur-xl shadow-card p-8">
+          <div>
+            <Badge variant="secondary" className="mb-3 bg-slate-900 text-white hover:bg-slate-900">
+              <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+              Control Center
+            </Badge>
+            <h3 className="text-4xl md:text-5xl font-bold text-slate-900 mb-2">QFast Data Automation</h3>
+            <p className="text-base md:text-lg text-slate-600">
+              Design, build, test, and report your migration flow from one dashboard.
+            </p>
+          </div>
         </div>
 
-        {/* Blocks */}
+        <div className="flex items-center justify-between mb-5">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="h-5 w-5 text-slate-700" />
+            <h2 className="text-xl font-semibold text-slate-900">Workflow Blocks</h2>
+          </div>
+          <Badge variant="outline" className="border-slate-300 text-slate-700">
+            {workflowBlocks.length} Phases
+          </Badge>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {/* Requirements Feasibility Block */}
-          <Card className="transition-all duration-300 bg-gradient-to-br from-blue-50 to-indigo-100 border-blue-200 hover:border-blue-300 cursor-not-allowed opacity-50">
-            <div className="flex flex-col space-y-1.5 p-6 pb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 bg-blue-500 rounded-lg flex items-center justify-center">
-                  <FileText className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-semibold tracking-tight text-lg text-gray-900">Requirements & Feasibility Analysis</h3>
-                </div>
-              </div>
-            </div>
-            <div className="p-6 pt-0">
-              <p className="text-gray-600 text-sm mb-4">Define requirements, assess feasibility, and validate automation scope</p>
-              <div className="flex items-center justify-between">
-                <Badge variant="secondary" className="bg-blue-100 text-blue-700 hover:bg-blue-100">Phase 1</Badge>
-                <ArrowRight className="w-4 h-4 text-blue-500" />
-              </div>
-            </div>
-          </Card>
+          {workflowBlocks.map((block, index) => {
+            const Icon = block.icon;
+            const actionable = !block.disabled && Boolean(block.route);
 
-          {/* Planning Block */}
-          <Card className="transition-all duration-300 bg-gradient-to-br from-green-50 to-emerald-100 border-green-200 hover:border-green-300 cursor-pointer hover:shadow-lg" onClick={() => navigate("/planning")}>
-            <div className="flex flex-col space-y-1.5 p-6 pb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 bg-green-500 rounded-lg flex items-center justify-center">
-                  <FolderOpen className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-semibold tracking-tight text-lg text-gray-900">Automation Planning</h3>
-                </div>
-              </div>
-            </div>
-            <div className="p-6 pt-0">
-              <p className="text-gray-600 text-sm mb-4">Create projects, define modules, and organize test cases structure</p>
-              <div className="flex items-center justify-between">
-                <Badge variant="secondary" className="bg-green-100 text-green-700 hover:bg-green-100">Phase 2</Badge>
-                <ArrowRight className="w-4 h-4 text-green-500" />
-              </div>
-            </div>
-          </Card>
-
-          {/* Development Block */}
-          <Card className={`transition-all duration-300 bg-gradient-to-br from-purple-50 to-violet-100 border-purple-200 hover:border-purple-300 ${(project && module) ? 'cursor-pointer hover:shadow-lg' : 'cursor-not-allowed opacity-50'}`} onClick={(project && module) ? () => navigate("/development") : undefined}>
-            <div className="flex flex-col space-y-1.5 p-6 pb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 bg-purple-500 rounded-lg flex items-center justify-center">
-                  <Settings className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-semibold tracking-tight text-lg text-gray-900">Automation Development</h3>
-                </div>
-              </div>
-            </div>
-            <div className="p-6 pt-0">
-              <p className="text-gray-600 text-sm mb-4">Build test steps, create automation scripts, and develop test cases</p>
-              <div className="flex items-center justify-between">
-                <Badge variant="secondary" className="bg-purple-100 text-purple-700 hover:bg-purple-100">Phase 3</Badge>
-                <ArrowRight className="w-4 h-4 text-purple-500" />
-              </div>
-            </div>
-            {(project && module) && (
-              <div className="p-6 pt-0 border-t">
-                <Button
-                  size="sm"
-                  className="w-full"
-                  onClick={() => navigate("/development")}
-                >
-                  Start Development
-                </Button>
-              </div>
-            )}
-          </Card>
-
-          {/* Test Lab Block */}
-          <Card className="transition-all duration-300 bg-gradient-to-br from-orange-50 to-amber-100 border-orange-200 hover:border-orange-300 cursor-pointer hover:shadow-lg" onClick={() => navigate("/test-lab-operations")}>
-            <div className="flex flex-col space-y-1.5 p-6 pb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 bg-orange-500 rounded-lg flex items-center justify-center">
-                  <TestTube className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-semibold tracking-tight text-lg text-gray-900">Test Lab</h3>
-                </div>
-              </div>
-            </div>
-            <div className="p-6 pt-0">
-              <p className="text-gray-600 text-sm mb-4">Execute test suites, run automation scripts, and monitor test runs</p>
-              <div className="flex items-center justify-between">
-                <Badge variant="secondary" className="bg-orange-100 text-orange-700 hover:bg-orange-100">Phase 4</Badge>
-                <ArrowRight className="w-4 h-4 text-orange-500" />
-              </div>
-            </div>
-            <div className="p-6 pt-0 border-t">
-              <Button
-                size="sm"
-                className="w-full"
-                onClick={() => navigate("/test-lab-operations")}
+            return (
+              <Card
+                key={block.id}
+                className={[
+                  "group border bg-gradient-to-br transition-all duration-300 overflow-hidden animate-slide-up",
+                  block.shellClass,
+                  actionable ? "cursor-pointer hover:-translate-y-1 hover:shadow-elevated" : "cursor-not-allowed opacity-60"
+                ].join(" ")}
+                style={{ animationDelay: `${index * 70}ms`, animationFillMode: "both" }}
+                onClick={actionable ? () => navigate(block.route as string) : undefined}
               >
-                Enter Test Lab
-              </Button>
-            </div>
-          </Card>
+                <div className="flex flex-col space-y-1.5 p-6 pb-3">
+                  <div className="flex items-center space-x-3">
+                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-white shadow-lg transition-transform duration-300 ${block.iconClass} ${actionable ? "group-hover:scale-105" : ""}`}>
+                      <Icon className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold tracking-tight text-lg text-slate-900 leading-snug">
+                        {block.title}
+                      </h3>
+                    </div>
+                  </div>
+                </div>
 
-          {/* Report Block */}
-          <Card className="transition-all duration-300 bg-gradient-to-br from-pink-50 to-rose-100 border-pink-200 hover:border-pink-300 cursor-pointer hover:shadow-lg" onClick={() => navigate("/result")}>
-            <div className="flex flex-col space-y-1.5 p-6 pb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 bg-pink-500 rounded-lg flex items-center justify-center">
-                  <BarChart3 className="w-6 h-6 text-white" />
+                <div className="p-6 pt-0">
+                  <p className="text-slate-600 text-sm mb-4">{block.description}</p>
+                  <div className="flex items-center justify-between">
+                    <Badge variant="secondary" className={block.badgeClass}>{block.phase}</Badge>
+                    <ArrowRight className={`w-4 h-4 transition-transform duration-300 ${block.arrowClass} ${actionable ? "group-hover:translate-x-1" : ""}`} />
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-semibold tracking-tight text-lg text-gray-900">Reporting</h3>
-                </div>
-              </div>
-            </div>
-            <div className="p-6 pt-0">
-              <p className="text-gray-600 text-sm mb-4">View execution results, generate reports, and analyze test outcomes</p>
-              <div className="flex items-center justify-between">
-                <Badge variant="secondary" className="bg-pink-100 text-pink-700 hover:bg-pink-100">Phase 5</Badge>
-                <ArrowRight className="w-4 h-4 text-pink-500" />
-              </div>
-            </div>
-            <div className="p-6 pt-0 border-t">
-              <Button
-                size="sm"
-                className="w-full"
-                onClick={() => navigate("/result")}
-              >
-                View Reports
-              </Button>
-            </div>
-          </Card>
 
-          {/* Maintenance Block */}
-          <Card className="transition-all duration-300 bg-gradient-to-br from-gray-50 to-slate-100 border-gray-200 hover:border-gray-300 cursor-not-allowed opacity-50">
-            <div className="flex flex-col space-y-1.5 p-6 pb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 bg-gray-500 rounded-lg flex items-center justify-center">
-                  <Settings className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-semibold tracking-tight text-lg text-gray-900">Maintenance</h3>
-                </div>
-              </div>
-            </div>
-            <div className="p-6 pt-0">
-              <p className="text-gray-600 text-sm mb-4">Update tests, maintain scripts, and manage automation framework</p>
-              <div className="flex items-center justify-between">
-                <Badge variant="secondary" className="bg-gray-100 text-gray-700 hover:bg-gray-100">Phase 6</Badge>
-                <ArrowRight className="w-4 h-4 text-gray-500" />
-              </div>
-            </div>
-          </Card>
+                {block.cta && actionable && (
+                  <div className="p-6 pt-0 border-t border-slate-200/80">
+                    <Button size="sm" className="w-full bg-slate-900 hover:bg-slate-800">
+                      {block.cta}
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            );
+          })}
         </div>
+
+        {testDescription && (
+          <div className="mt-6 rounded-xl border border-slate-200 bg-white/80 backdrop-blur-md p-4 text-sm text-slate-700 shadow-card">
+            <span className="font-semibold text-slate-900">Active test context:</span> {testDescription}
+          </div>
+        )}
       </div>
     </div>
   );

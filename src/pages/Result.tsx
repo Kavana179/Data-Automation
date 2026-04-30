@@ -19,6 +19,11 @@ const Result = () => {
   const [currentPage, setCurrentPage] = useState(0);
   const reportsPerPage = 10;
 
+  // Sort test reports by execution timestamp (most recent first)
+  const sortedTestReports = [...testReports].sort((a, b) => 
+    new Date(b.executionTimestamp).getTime() - new Date(a.executionTimestamp).getTime()
+  );
+
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-6 py-8">
@@ -106,7 +111,7 @@ const Result = () => {
             </div>
 
             <div className="space-y-4">
-              {testReports.slice(currentPage * reportsPerPage, (currentPage + 1) * reportsPerPage).map((report) => (
+              {sortedTestReports.slice(currentPage * reportsPerPage, (currentPage + 1) * reportsPerPage).map((report) => (
                 <Card key={report.id} className="p-4 border">
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
                     <div>
@@ -165,10 +170,10 @@ const Result = () => {
               ))}
 
               {/* Pagination */}
-              {testReports.length > reportsPerPage && (
+              {sortedTestReports.length > reportsPerPage && (
                 <div className="flex items-center justify-between mt-4">
                   <div className="text-sm text-muted-foreground">
-                    Page {currentPage + 1} of {Math.ceil(testReports.length / reportsPerPage)}
+                    Page {currentPage + 1} of {Math.ceil(sortedTestReports.length / reportsPerPage)}
                   </div>
                   <div className="flex gap-2">
                     <Button
@@ -183,8 +188,8 @@ const Result = () => {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setCurrentPage(prev => Math.min(Math.ceil(testReports.length / reportsPerPage) - 1, prev + 1))}
-                      disabled={currentPage >= Math.ceil(testReports.length / reportsPerPage) - 1}
+                      onClick={() => setCurrentPage(prev => Math.min(Math.ceil(sortedTestReports.length / reportsPerPage) - 1, prev + 1))}
+                      disabled={currentPage >= Math.ceil(sortedTestReports.length / reportsPerPage) - 1}
                     >
                       Next
                       <ChevronRight className="h-4 w-4" />
@@ -260,9 +265,9 @@ const Result = () => {
             <ArrowLeft className="h-4 w-4" />
             Back to Home
           </Button>
-          <Button onClick={() => navigate("/operations")}>
+          {/* <Button onClick={() => navigate("/operations")}>
             Go to Operations
-          </Button>
+          </Button> */}
         </div>
       </div>
     </div>

@@ -10,6 +10,8 @@ from datetime import datetime
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import ast
+import hashlib
 import uvicorn
 import pyodbc
 from pydantic import BaseModel
@@ -110,6 +112,7 @@ class GenerateTransformRequest(BaseModel):
     apiKey: str
     prompt: str
     schema: Dict[str, Any]
+    plan: Optional[Dict[str, Any]] = None
 
 class ValidateTransformRequest(BaseModel):
     apiKey: str
@@ -129,6 +132,31 @@ class TestTransformRequest(BaseModel):
     apiKey: str
     code: str
     sampleData: List[Dict[str, Any]]
+
+class PlanTransformRequest(BaseModel):
+    apiKey: str
+    prompt: str
+    sourceSchema: Dict[str, Any]
+    targetSchema: Optional[Dict[str, Any]] = None
+    sampleData: Optional[List[Dict[str, Any]]] = None
+
+class RunTransformPipelineRequest(BaseModel):
+    code: str
+    sampleData: List[Dict[str, Any]]
+    schema: Dict[str, Any]
+    qualityChecks: Optional[List[Any]] = None
+    prompt: Optional[str] = None
+    plan: Optional[Dict[str, Any]] = None
+
+TRANSFORM_RUN_LOG_FILE = os.path.join(os.path.dirname(__file__), "transform_run_history.jsonl")
+TRANSFORM_RUN_LOG_LIMIT = 200
+
+def record_transform_run(entry: Dict[str, Any]):
+    try:
+        with open(TRANSFORM_RUN_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, default=str) + "\n")
+    except Exception:
+        pass
 
 def escape_identifier(identifier: str) -> str:
     """Escape SQL identifier by replacing closing brackets and wrapping in brackets"""
@@ -807,254 +835,460 @@ async def migration_history_endpoint():
 
 # ============ LLM TRANSFORM ENDPOINTS ============
 
-def generate_transform_code(prompt: str, schema: dict, api_key: str) -> str:
-    """Generate Python code for data transformation using Gemini"""
+TRANSFORM_CHECK_TYPES = {"row_count_match", "not_null", "unique", "max_null_ratio", "min_row_count"}
+BANNED_CALL_NAMES = {"eval", "exec", "open", "__import__", "compile", "input", "globals", "locals", "vars", "dir"}
+BANNED_MODULES = {"os", "sys", "subprocess", "pathlib", "socket", "requests", "shutil", "importlib"}
+
+def _call_genai(api_key: str, full_prompt: str):
+    if not _HAS_GENAI:
+        raise ValueError(
+            "Google GenAI SDK not available. Install it (pip install google-generativeai) "
+            "and make sure the Python environment running the server can import it."
+        )
+
+    client = genai.Client(api_key=api_key)
+    candidate_models = []
+
     try:
-        # Ensure the GenAI SDK is available
-        if not _HAS_GENAI:
-            raise ValueError(
-                "Google GenAI SDK not available. Install it (pip install google-generativeai) "
-                "and make sure the Python environment running the server can import it."
-            )
+        available = client.models.list() or []
+    except Exception:
+        available = []
 
-        client = genai.Client(api_key=api_key)
-        
-        schema_str = json.dumps(schema, indent=2)
-        
-        system_prompt = """
-You are a data transformation expert. Your task is to generate Python code that transforms data based on user requirements.
-
-Requirements:
-1. The code must take a list of dictionaries (rows) as input
-2. Apply the transformation described in the user's prompt
-3. Return a list of dictionaries with transformed data
-4. Only output valid Python code, no explanations
-5. Use standard Python operations (no external libraries except datetime)
-6. Handle edge cases like null values appropriately
-
-Example format:
-```python
-def transform(rows):
-    results = []
-    for row in rows:
-        new_row = row.copy()
-        # Apply transformations
-        new_row['new_column'] = ...
-        results.append(new_row)
-    return results
-```
-
-IMPORTANT: Only output the code block, nothing else.
-"""
-        
-        full_prompt = f"""
-{system_prompt}
-
-Schema:
-{schema_str}
-
-Transform requirement:
-{prompt}
-
-Generate the transformation code:
-```python
-"""
-        
-        # Query available models and pick one that supports generation
-        candidate_models = []
-        try:
-            available = client.models.list() or []
-        except Exception:
-            available = []
-
-        # Normalize model entries (support dicts or objects)
-        available_names = []
-        for m in available:
-            name = None
-            supported = None
-            if isinstance(m, dict):
-                name = m.get('name') or m.get('model') or m.get('id')
-                supported = m.get('supportedMethods') or m.get('supported_methods')
-            else:
-                name = getattr(m, 'name', None) or getattr(m, 'model', None)
-                supported = getattr(m, 'supportedMethods', None) or getattr(m, 'supported_methods', None)
-
-            if name:
-                available_names.append(name)
-                methods = []
-                if supported:
-                    try:
-                        methods = [s.lower() for s in supported] if isinstance(supported, (list, tuple)) else [str(supported).lower()]
-                    except Exception:
-                        methods = []
-
-                if any(k in mth for mth in methods for k in ('generate', 'generatecontent', 'generate_content')):
-                    candidate_models.append(name)
-                else:
-                    # Heuristic: prefer gemini/bison models when supportedMethods not provided
-                    if 'gemini' in name.lower() or 'bison' in name.lower():
-                        candidate_models.append(name)
-
-        # Fallback list if none found
-        if not candidate_models:
-            fallback = ['gemini-1.5-flash', 'gemini-2.0-flash-exp', 'gemini-pro', 'gemini-1.0-pro']
-            # prefer ones actually present in available names
-            candidate_models = [n for n in fallback if any(n.lower() in a.lower() for a in available_names)] or fallback
-
-        response = None
-        last_error = None
-        for model_name in candidate_models:
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=types.Content(
-                        parts=[types.Part(text=full_prompt)]
-                    )
-                )
-                break
-            except Exception as e:
-                last_error = e
-                continue
-
-        if response is None:
-            raise ValueError(f"Failed to generate transformation: {str(last_error)}")
-        
-        # Extract code from response
-        code = ""
-        if hasattr(response, "text"):
-            code = response.text
-        elif isinstance(response, dict):
-            # older/newer SDKs may return candidates/content/text
-            candidates = response.get("candidates") or []
-            if candidates and isinstance(candidates, list):
-                first = candidates[0]
-                code = first.get("content") or first.get("text") or ""
-            else:
-                code = response.get("text") or response.get("content") or ""
+    available_names = []
+    for model in available:
+        name = None
+        supported = None
+        if isinstance(model, dict):
+            name = model.get("name") or model.get("model") or model.get("id")
+            supported = model.get("supportedMethods") or model.get("supported_methods")
         else:
-            # Fallback to string conversion
-            try:
-                code = str(response)
-            except Exception:
-                code = ""
-        
-        # Clean up code block markers if present
-        if '```python' in code:
-            code = code.split('```python')[1].split('```')[0]
-        elif '```' in code:
-            code = code.split('```')[1].split('```')[0]
-        
-        # Validate code is not empty
-        if not code or len(code.strip()) < 10:
-            raise ValueError("Generated code is too short or empty")
-        
-        return code.strip()
-        
-    except Exception as e:
-        print(f"Error generating transform code: {e}")
-        raise ValueError(f"Failed to generate transformation: {str(e)}")
+            name = getattr(model, "name", None) or getattr(model, "model", None)
+            supported = getattr(model, "supportedMethods", None) or getattr(model, "supported_methods", None)
 
-def validate_transform_code(code: str, schema: dict) -> dict:
-    """Validate generated transformation code"""
-    columns = schema.get('columns', [])
-    column_names = [col['name'] for col in columns]
-    
-    errors = []
-    columns_used = []
-    columns_created = []
-    
-    # Check for common issues
+        if not name:
+            continue
+
+        available_names.append(name)
+        methods = []
+        if supported:
+            try:
+                methods = [s.lower() for s in supported] if isinstance(supported, (list, tuple)) else [str(supported).lower()]
+            except Exception:
+                methods = []
+
+        if any(k in method for method in methods for k in ("generate", "generatecontent", "generate_content")):
+            candidate_models.append(name)
+        elif "gemini" in name.lower() or "bison" in name.lower():
+            candidate_models.append(name)
+
+    if not candidate_models:
+        fallback = ["gemini-1.5-flash", "gemini-2.0-flash-exp", "gemini-pro", "gemini-1.0-pro"]
+        candidate_models = [n for n in fallback if any(n.lower() in a.lower() for a in available_names)] or fallback
+
+    response = None
+    last_error = None
+    for model_name in candidate_models:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=types.Content(parts=[types.Part(text=full_prompt)])
+            )
+            break
+        except Exception as exc:
+            last_error = exc
+
+    if response is None:
+        raise ValueError(f"Failed to generate content: {str(last_error)}")
+    return response
+
+def _extract_text_response(response: Any) -> str:
+    text = ""
+    if hasattr(response, "text"):
+        text = response.text or ""
+    elif isinstance(response, dict):
+        candidates = response.get("candidates") or []
+        if candidates and isinstance(candidates, list):
+            first = candidates[0]
+            text = first.get("content") or first.get("text") or ""
+        else:
+            text = response.get("text") or response.get("content") or ""
+    else:
+        text = str(response) if response is not None else ""
+    return text.strip()
+
+def _strip_code_fences(text: str) -> str:
+    if "```python" in text:
+        return text.split("```python", 1)[1].split("```", 1)[0].strip()
+    if "```" in text:
+        return text.split("```", 1)[1].split("```", 1)[0].strip()
+    return text.strip()
+
+def _extract_json_object(text: str) -> Dict[str, Any]:
+    cleaned = text.strip()
+    if "```json" in cleaned:
+        cleaned = cleaned.split("```json", 1)[1].split("```", 1)[0].strip()
+    elif "```" in cleaned:
+        cleaned = cleaned.split("```", 1)[1].split("```", 1)[0].strip()
+
     try:
-        # Try to parse the code
-        compile(code, '<string>', 'exec')
-        
-        # Check for column references
-        for col in column_names:
-            if f"['{col}']" in code or f'["{col}"]' in code or f'.{col}' in code:
-                columns_used.append(col)
-        
-        # Check for new column creation patterns
-        new_col_patterns = re.findall(r"new_row\s*\[\s*['\"](\w+)['\"]\s*\]", code)
-        columns_created.extend(new_col_patterns)
-        
-        # Check for common errors
-        if 'exec(' in code or '__import__' in code:
-            errors.append("Code contains potentially unsafe operations")
-        
-        if not any(keyword in code for keyword in ['def transform', 'for row', 'results.append']):
-            errors.append("Code may not follow the expected pattern")
-        
-    except SyntaxError as e:
-        errors.append(f"Syntax error: {str(e)}")
-    
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+
+    match = re.search(r"\{[\s\S]*\}", cleaned)
+    if match:
+        parsed = json.loads(match.group(0))
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("Model response was not valid JSON")
+
+def _default_quality_checks(rows: List[Dict[str, Any]], schema: Dict[str, Any]) -> List[Dict[str, Any]]:
+    checks = [{"type": "row_count_match"}]
+    column_names = [c.get("name") for c in (schema.get("columns") or []) if c.get("name")]
+    candidate_columns = []
+    for col in column_names:
+        if any((row.get(col) is not None and str(row.get(col)).strip() != "") for row in rows):
+            candidate_columns.append(col)
+        if len(candidate_columns) >= 2:
+            break
+    for col in candidate_columns:
+        checks.append({"type": "not_null", "column": col})
+    return checks
+
+def generate_transform_plan(
+    prompt: str,
+    source_schema: Dict[str, Any],
+    target_schema: Optional[Dict[str, Any]],
+    sample_data: Optional[List[Dict[str, Any]]],
+    api_key: str,
+) -> Dict[str, Any]:
+    sample_preview = (sample_data or [])[:5]
+    system_prompt = f"""
+You are an ETL planner. Return only valid JSON with this exact shape:
+{{
+  "operations": [{{"id":"op_1","type":"<verb>","description":"...","sourceColumns":["..."],"targetColumns":["..."]}}],
+  "assumptions": ["..."],
+  "qualityChecks": [{{"type":"row_count_match"}},{{"type":"not_null","column":"id"}},{{"type":"unique","column":"email"}}]
+}}
+
+Rules:
+- Keep operations deterministic and implementation-ready.
+- qualityChecks must use only: row_count_match, not_null, unique, max_null_ratio, min_row_count.
+- Use sourceColumns/targetColumns as arrays (can be empty).
+- No markdown.
+"""
+    full_prompt = f"""{system_prompt}
+
+Source schema:
+{json.dumps(source_schema, indent=2)}
+
+Target schema:
+{json.dumps(target_schema or {}, indent=2)}
+
+Sample rows:
+{json.dumps(sample_preview, indent=2)}
+
+User requirement:
+{prompt}
+"""
+    response = _call_genai(api_key, full_prompt)
+    parsed = _extract_json_object(_extract_text_response(response))
+
+    operations = parsed.get("operations") if isinstance(parsed.get("operations"), list) else []
+    assumptions = parsed.get("assumptions") if isinstance(parsed.get("assumptions"), list) else []
+    quality_checks = parsed.get("qualityChecks") if isinstance(parsed.get("qualityChecks"), list) else []
+
+    normalized_checks = normalize_quality_checks(quality_checks)
+    if not normalized_checks:
+        normalized_checks = _default_quality_checks(sample_data or [], source_schema)
+
     return {
-        "valid": len(errors) == 0,
-        "columnsUsed": list(set(columns_used)),
-        "columnsCreated": list(set(columns_created)),
-        "errors": errors if errors else None
+        "operations": operations,
+        "assumptions": assumptions,
+        "qualityChecks": normalized_checks
     }
 
-def execute_transform_code(code: str, sample_data: list) -> list:
-    """Execute transformation code on sample data"""
+def generate_transform_code(prompt: str, schema: Dict[str, Any], api_key: str, plan: Optional[Dict[str, Any]] = None) -> str:
+    """Generate Python code for data transformation using Gemini."""
+    schema_str = json.dumps(schema, indent=2)
+    plan_str = json.dumps(plan or {}, indent=2)
+
+    system_prompt = f"""
+You are a data transformation expert. Generate ONLY valid Python code.
+
+Output contract:
+1. Must define `transform(rows)` that returns a list[dict].
+2. Should define `validate(before_rows, after_rows)` returning a dict with keys: valid (bool), errors (list[str]), metrics (dict).
+3. No imports. Use only core Python and provided `datetime`.
+4. Handle nulls safely.
+
+Context schema:
+{schema_str}
+
+Plan context:
+{plan_str}
+
+User requirement:
+{prompt}
+"""
+    response = _call_genai(api_key, system_prompt)
+    code = _strip_code_fences(_extract_text_response(response))
+    if not code or len(code) < 20:
+        raise ValueError("Generated code is too short or empty")
+    return code
+
+def _call_name(node: ast.Call) -> str:
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return ""
+
+def static_code_safety_check(code: str) -> List[str]:
+    errors: List[str] = []
+    if len(code) > 50000:
+        errors.append("Code is too large to execute safely")
+        return errors
+
     try:
-        # Create a safe execution environment with restricted builtins
-        safe_builtins = {
-            'isinstance': isinstance,
-            'type': type,
-            'len': len,
-            'str': str,
-            'int': int,
-            'float': float,
-            'bool': bool,
-            'list': list,
-            'dict': dict,
-            'tuple': tuple,
-            'set': set,
-            'range': range,
-            'enumerate': enumerate,
-            'zip': zip,
-            'map': map,
-            'filter': filter,
-            'abs': abs,
-            'round': round,
-            'sum': sum,
-            'min': min,
-            'max': max,
-            'sorted': sorted,
-            'reversed': reversed,
-            'hasattr': hasattr,
-            'getattr': getattr,
-            'setattr': setattr,
-            'delattr': delattr,
-            'issubclass': issubclass,
-            'isinstance': isinstance,
-            'staticmethod': staticmethod,
-            'classmethod': classmethod,
-            'property': property,
-            'True': True,
-            'False': False,
-            'None': None,
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return [f"Syntax error: {str(exc)}"]
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for n in node.names:
+                module_name = (n.name or "").split(".")[0]
+                if module_name in BANNED_MODULES:
+                    errors.append(f"Import of module '{module_name}' is not allowed")
+            errors.append("Import statements are not allowed")
+        elif isinstance(node, ast.ImportFrom):
+            module_name = ((node.module or "").split(".")[0]) if node.module else ""
+            if module_name in BANNED_MODULES:
+                errors.append(f"Import from module '{module_name}' is not allowed")
+            errors.append("Import statements are not allowed")
+        elif isinstance(node, ast.Call):
+            call_name = _call_name(node)
+            if call_name in BANNED_CALL_NAMES:
+                errors.append(f"Call to '{call_name}' is not allowed")
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("__"):
+                errors.append("Dunder attribute access is not allowed")
+        elif isinstance(node, ast.Name):
+            if node.id.startswith("__"):
+                errors.append("Dunder names are not allowed")
+
+    # Deduplicate while preserving order
+    deduped = []
+    seen = set()
+    for err in errors:
+        if err not in seen:
+            deduped.append(err)
+            seen.add(err)
+    return deduped
+
+def validate_transform_code(code: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate generated transformation code."""
+    columns = schema.get("columns", [])
+    column_names = [col.get("name") for col in columns if isinstance(col, dict) and col.get("name")]
+    errors: List[str] = []
+    warnings: List[str] = []
+    columns_used: List[str] = []
+    columns_created: List[str] = []
+
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return {
+            "valid": False,
+            "columnsUsed": [],
+            "columnsCreated": [],
+            "errors": [f"Syntax error: {str(exc)}"],
+            "warnings": None
         }
-        
-        local_vars = {}
-        
-        # Execute the transformation code
-        exec(code, {"__builtins__": safe_builtins}, local_vars)
-        
-        # Call the transform function if it exists
-        if 'transform' in local_vars:
-            transform_func = local_vars['transform']
-            if callable(transform_func):
-                results = transform_func(sample_data)
-                return results
-            else:
-                raise ValueError("transform is not a function")
-        else:
-            raise ValueError("No transform function found in code")
-            
+
+    safety_errors = static_code_safety_check(code)
+    errors.extend(safety_errors)
+
+    function_names = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
+    if "transform" not in function_names:
+        errors.append("Missing required function: transform(rows)")
+    if "validate" not in function_names:
+        warnings.append("Missing optional function: validate(before_rows, after_rows)")
+
+    for col in column_names:
+        if f"['{col}']" in code or f'["{col}"]' in code or f"get('{col}'" in code or f'get("{col}"' in code:
+            columns_used.append(col)
+
+    creation_patterns = [
+        r"new_row\s*\[\s*['\"](\w+)['\"]\s*\]",
+        r"out_row\s*\[\s*['\"](\w+)['\"]\s*\]",
+        r"result_row\s*\[\s*['\"](\w+)['\"]\s*\]",
+    ]
+    for pattern in creation_patterns:
+        columns_created.extend(re.findall(pattern, code))
+
+    return {
+        "valid": len(errors) == 0,
+        "columnsUsed": sorted(list(set(columns_used))),
+        "columnsCreated": sorted(list(set(columns_created))),
+        "errors": errors if errors else None,
+        "warnings": warnings if warnings else None
+    }
+
+def normalize_quality_checks(checks: Optional[List[Any]]) -> List[Dict[str, Any]]:
+    normalized: List[Dict[str, Any]] = []
+    for item in checks or []:
+        if isinstance(item, str):
+            if ":" in item:
+                check_type, col = item.split(":", 1)
+                check_type = check_type.strip()
+                col = col.strip()
+                if check_type in TRANSFORM_CHECK_TYPES:
+                    normalized.append({"type": check_type, "column": col})
+            elif item.strip() in TRANSFORM_CHECK_TYPES:
+                normalized.append({"type": item.strip()})
+        elif isinstance(item, dict):
+            check_type = str(item.get("type", "")).strip()
+            if check_type in TRANSFORM_CHECK_TYPES:
+                normalized.append(item)
+    return normalized
+
+def execute_transform_module(code: str, sample_data: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    safety_errors = static_code_safety_check(code)
+    if safety_errors:
+        raise ValueError("Safety validation failed: " + "; ".join(safety_errors))
+
+    safe_builtins = {
+        "isinstance": isinstance,
+        "type": type,
+        "len": len,
+        "str": str,
+        "int": int,
+        "float": float,
+        "bool": bool,
+        "list": list,
+        "dict": dict,
+        "tuple": tuple,
+        "set": set,
+        "range": range,
+        "enumerate": enumerate,
+        "zip": zip,
+        "map": map,
+        "filter": filter,
+        "abs": abs,
+        "round": round,
+        "sum": sum,
+        "min": min,
+        "max": max,
+        "sorted": sorted,
+        "reversed": reversed,
+        "all": all,
+        "any": any,
+        "True": True,
+        "False": False,
+        "None": None,
+    }
+
+    local_vars: Dict[str, Any] = {}
+    exec(code, {"__builtins__": safe_builtins, "datetime": datetime}, local_vars)
+
+    transform_func = local_vars.get("transform")
+    if not callable(transform_func):
+        raise ValueError("No callable transform(rows) function found in code")
+
+    results = transform_func(sample_data)
+    if not isinstance(results, list):
+        raise ValueError("transform(rows) must return a list of dictionaries")
+
+    validate_summary = None
+    validate_func = local_vars.get("validate")
+    if callable(validate_func):
+        try:
+            validate_summary = validate_func(sample_data, results)
+        except Exception as exc:
+            validate_summary = {"valid": False, "errors": [f"validate() failed: {str(exc)}"], "metrics": {}}
+    return results, validate_summary
+
+def execute_transform_code(code: str, sample_data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Execute transformation code on sample data."""
+    try:
+        results, _ = execute_transform_module(code, sample_data)
+        return results
     except Exception as e:
         print(f"Error executing transform code: {e}")
         raise ValueError(f"Execution error: {str(e)}")
+
+def run_quality_checks(before_rows: List[Dict[str, Any]], after_rows: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    outcomes: List[Dict[str, Any]] = []
+    for idx, check in enumerate(checks):
+        check_type = check.get("type")
+        column = check.get("column")
+        threshold = check.get("threshold")
+        result = {
+            "id": check.get("id") or f"check_{idx + 1}",
+            "type": check_type,
+            "column": column,
+            "status": "pass",
+            "message": "",
+            "details": {}
+        }
+
+        if check_type == "row_count_match":
+            before_count = len(before_rows)
+            after_count = len(after_rows)
+            passed = before_count == after_count
+            result["status"] = "pass" if passed else "fail"
+            result["message"] = f"Row count before={before_count}, after={after_count}"
+            result["details"] = {"before": before_count, "after": after_count}
+        elif check_type == "not_null":
+            if not column:
+                result["status"] = "fail"
+                result["message"] = "Column is required for not_null check"
+            else:
+                null_count = sum(1 for row in after_rows if row.get(column) is None or str(row.get(column)).strip() == "")
+                passed = null_count == 0
+                result["status"] = "pass" if passed else "fail"
+                result["message"] = f"{column} null/empty count={null_count}"
+                result["details"] = {"nullCount": null_count, "rowCount": len(after_rows)}
+        elif check_type == "unique":
+            if not column:
+                result["status"] = "fail"
+                result["message"] = "Column is required for unique check"
+            else:
+                values = [row.get(column) for row in after_rows if row.get(column) is not None]
+                passed = len(values) == len(set(values))
+                result["status"] = "pass" if passed else "fail"
+                result["message"] = f"{column} unique={passed}"
+                result["details"] = {"distinct": len(set(values)), "count": len(values)}
+        elif check_type == "max_null_ratio":
+            if not column:
+                result["status"] = "fail"
+                result["message"] = "Column is required for max_null_ratio check"
+            else:
+                limit = float(threshold) if threshold is not None else 0.2
+                total = len(after_rows)
+                null_count = sum(1 for row in after_rows if row.get(column) is None or str(row.get(column)).strip() == "")
+                ratio = (null_count / total) if total > 0 else 0.0
+                passed = ratio <= limit
+                result["status"] = "pass" if passed else "fail"
+                result["message"] = f"{column} null ratio={ratio:.3f}, limit={limit:.3f}"
+                result["details"] = {"ratio": ratio, "limit": limit, "nullCount": null_count, "rowCount": total}
+        elif check_type == "min_row_count":
+            min_rows = int(threshold) if threshold is not None else 1
+            after_count = len(after_rows)
+            passed = after_count >= min_rows
+            result["status"] = "pass" if passed else "fail"
+            result["message"] = f"Row count={after_count}, minimum required={min_rows}"
+            result["details"] = {"rowCount": after_count, "minimum": min_rows}
+        else:
+            result["status"] = "fail"
+            result["message"] = f"Unknown check type: {check_type}"
+
+        outcomes.append(result)
+    return outcomes
 
 # Validate API key endpoint
 class ValidateApiKeyRequest(BaseModel):
@@ -1098,6 +1332,35 @@ async def validate_api_key(request: ValidateApiKeyRequest):
         )
 
 # Generate transform endpoint
+@app.post("/api/plan-transform")
+async def plan_transform(request: PlanTransformRequest):
+    """Build a structured ETL transformation plan from prompt + schema context."""
+    if not request.apiKey:
+        raise HTTPException(
+            status_code=400,
+            detail={"success": False, "error": "API key is required"}
+        )
+
+    try:
+        plan = generate_transform_plan(
+            prompt=request.prompt,
+            source_schema=request.sourceSchema,
+            target_schema=request.targetSchema,
+            sample_data=request.sampleData,
+            api_key=request.apiKey
+        )
+        return {
+            "success": True,
+            "plan": plan
+        }
+    except Exception as e:
+        print(f"Error in plan_transform: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail={"success": False, "error": str(e)}
+        )
+
+# Generate transform endpoint
 @app.post("/api/generate-transform")
 async def generate_transform(request: GenerateTransformRequest):
     """Generate transformation code from natural language prompt"""
@@ -1109,7 +1372,7 @@ async def generate_transform(request: GenerateTransformRequest):
         )
     
     try:
-        code = generate_transform_code(request.prompt, request.schema, request.apiKey)
+        code = generate_transform_code(request.prompt, request.schema, request.apiKey, request.plan)
         
         return {
             "success": True,
@@ -1143,11 +1406,12 @@ async def validate_transform(request: ValidateTransformRequest):
 async def test_transform(request: TestTransformRequest):
     """Test transformation code on sample data"""
     try:
-        results = execute_transform_code(request.code, request.sampleData)
+        results, validate_summary = execute_transform_module(request.code, request.sampleData)
         return {
             "success": True,
             "results": results,
-            "rowCount": len(results)
+            "rowCount": len(results),
+            "customValidation": validate_summary
         }
     except Exception as e:
         print(f"Error in test_transform: {e}")
@@ -1155,6 +1419,143 @@ async def test_transform(request: TestTransformRequest):
             "success": False,
             "error": str(e)
         }
+
+@app.post("/api/run-transform-pipeline")
+async def run_transform_pipeline(request: RunTransformPipelineRequest):
+    """Run transform with validation gate and quality checks."""
+    run_id = uuid.uuid4().hex
+    started_at = datetime.utcnow().isoformat()
+    code_hash = hashlib.sha256((request.code or "").encode("utf-8")).hexdigest()
+
+    validation = validate_transform_code(request.code, request.schema)
+    if not validation.get("valid"):
+        failed_rules = [{"id": "static_validation", "message": msg} for msg in (validation.get("errors") or [])]
+        entry = {
+            "runId": run_id,
+            "timestamp": started_at,
+            "prompt": request.prompt,
+            "plan": request.plan or {},
+            "codeHash": code_hash,
+            "rowIn": len(request.sampleData or []),
+            "rowOut": 0,
+            "status": "fail",
+            "failedRules": failed_rules,
+            "error": "Static validation failed"
+        }
+        record_transform_run(entry)
+        return {
+            "success": True,
+            "runId": run_id,
+            "status": "fail",
+            "validation": validation,
+            "failedRules": failed_rules,
+            "passedChecks": [],
+            "preview": []
+        }
+
+    try:
+        results, custom_validation = execute_transform_module(request.code, request.sampleData)
+        checks = normalize_quality_checks(request.qualityChecks)
+        if not checks:
+            checks = _default_quality_checks(request.sampleData or [], request.schema)
+
+        check_results = run_quality_checks(request.sampleData or [], results, checks)
+        failed_checks = [c for c in check_results if c.get("status") != "pass"]
+        passed_checks = [c for c in check_results if c.get("status") == "pass"]
+
+        if isinstance(custom_validation, dict):
+            if custom_validation.get("valid") is False:
+                failed_checks.append({
+                    "id": "custom_validate",
+                    "type": "custom_validate",
+                    "column": None,
+                    "status": "fail",
+                    "message": "; ".join(custom_validation.get("errors") or ["validate() returned invalid"]),
+                    "details": custom_validation.get("metrics") or {}
+                })
+            else:
+                passed_checks.append({
+                    "id": "custom_validate",
+                    "type": "custom_validate",
+                    "column": None,
+                    "status": "pass",
+                    "message": "validate() passed",
+                    "details": custom_validation.get("metrics") or {}
+                })
+
+        status = "pass" if len(failed_checks) == 0 else "fail"
+        entry = {
+            "runId": run_id,
+            "timestamp": started_at,
+            "prompt": request.prompt,
+            "plan": request.plan or {},
+            "codeHash": code_hash,
+            "rowIn": len(request.sampleData or []),
+            "rowOut": len(results or []),
+            "status": status,
+            "failedRules": failed_checks,
+            "qualityChecks": checks,
+            "checksPassed": len(passed_checks),
+            "checksFailed": len(failed_checks),
+            "error": None
+        }
+        record_transform_run(entry)
+
+        return {
+            "success": True,
+            "runId": run_id,
+            "status": status,
+            "validation": validation,
+            "passedChecks": passed_checks,
+            "failedRules": failed_checks,
+            "qualityChecks": checks,
+            "preview": results[:20],
+            "results": results,
+            "rowCount": len(results),
+            "customValidation": custom_validation
+        }
+    except Exception as e:
+        record_transform_run({
+            "runId": run_id,
+            "timestamp": started_at,
+            "prompt": request.prompt,
+            "plan": request.plan or {},
+            "codeHash": code_hash,
+            "rowIn": len(request.sampleData or []),
+            "rowOut": 0,
+            "status": "error",
+            "failedRules": [],
+            "error": str(e)
+        })
+        return {
+            "success": False,
+            "runId": run_id,
+            "status": "error",
+            "error": str(e),
+            "preview": []
+        }
+
+@app.get("/api/transform-run-history")
+async def transform_run_history():
+    """Return recent transform pipeline runs from local JSONL log."""
+    if not os.path.exists(TRANSFORM_RUN_LOG_FILE):
+        return {"success": True, "history": []}
+
+    try:
+        with open(TRANSFORM_RUN_LOG_FILE, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        entries = []
+        for line in reversed(lines[-TRANSFORM_RUN_LOG_LIMIT:]):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entries.append(json.loads(line))
+            except Exception:
+                continue
+        return {"success": True, "history": entries}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
 # Error handling middleware
 @app.exception_handler(Exception)

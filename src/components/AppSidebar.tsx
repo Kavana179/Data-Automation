@@ -17,8 +17,8 @@ export function AppSidebar() {
     { title: "AI Transform Assistant", url: "/transform-assistant", icon: Sparkles, hoverClass: "hover:bg-purple-50 hover:border-purple-200", iconBg: "bg-purple-100 border-purple-200", iconColor: "text-purple-600" },
     { title: "Automation Planning", url: "/planning", icon: Target, hoverClass: "hover:bg-blue-50 hover:border-blue-200", iconBg: "bg-white border-gray-200", iconColor: "text-blue-600" },
     { title: "Automation Development", url: "/projects", icon: Code, hoverClass: "hover:bg-purple-50 hover:border-purple-200", iconBg: "bg-white border-gray-200", iconColor: "text-purple-600" },
-    { title: "Test Lab", url: "/test-lab-operations", icon: Play, hoverClass: "hover:bg-orange-50 hover:border-orange-200", iconBg: "bg-white border-gray-200", iconColor: "text-orange-600" },
     { title: "Migration", url: "/migration", icon: ArrowRightLeft, hoverClass: "hover:bg-cyan-50 hover:border-cyan-200", iconBg: "bg-white border-gray-200", iconColor: "text-cyan-600" },
+    { title: "Test Lab", url: "/test-lab-operations", icon: Play, hoverClass: "hover:bg-orange-50 hover:border-orange-200", iconBg: "bg-white border-gray-200", iconColor: "text-orange-600" },
     { title: "Reporting", url: "/result", icon: BarChart3, hoverClass: "hover:bg-cyan-50 hover:border-cyan-200", iconBg: "bg-white border-gray-200", iconColor: "text-cyan-600" },
   ];
 

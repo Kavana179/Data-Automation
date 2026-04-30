@@ -11,6 +11,7 @@ export interface TransformRequest {
     tableName: string;
     columns: { name: string; type: string }[];
   };
+  plan?: TransformPlan;
 }
 
 export interface TransformResponse {
@@ -32,6 +33,75 @@ export interface ValidationResponse {
   columnsUsed: string[];
   columnsCreated: string[];
   errors?: string[];
+  warnings?: string[];
+}
+
+export interface QualityCheck {
+  id?: string;
+  type: 'row_count_match' | 'not_null' | 'unique' | 'max_null_ratio' | 'min_row_count';
+  column?: string;
+  threshold?: number;
+}
+
+export interface TransformPlanOperation {
+  id?: string;
+  type: string;
+  description: string;
+  sourceColumns?: string[];
+  targetColumns?: string[];
+}
+
+export interface TransformPlan {
+  operations: TransformPlanOperation[];
+  assumptions: string[];
+  qualityChecks: QualityCheck[];
+}
+
+export interface PlanTransformRequest {
+  prompt: string;
+  sourceSchema: {
+    tableName: string;
+    columns: { name: string; type: string }[];
+  };
+  targetSchema?: {
+    tableName?: string;
+    columns: { name: string; type: string }[];
+  };
+  sampleData?: Record<string, any>[];
+}
+
+export interface PlanTransformResponse {
+  success: boolean;
+  plan?: TransformPlan;
+  error?: string;
+}
+
+export interface PipelineCheckResult {
+  id: string;
+  type: string;
+  column?: string | null;
+  status: 'pass' | 'fail';
+  message: string;
+  details?: Record<string, any>;
+}
+
+export interface RunTransformPipelineResponse {
+  success: boolean;
+  runId?: string;
+  status?: 'pass' | 'fail' | 'error';
+  preview?: Record<string, any>[];
+  results?: Record<string, any>[];
+  rowCount?: number;
+  failedRules?: PipelineCheckResult[];
+  passedChecks?: PipelineCheckResult[];
+  qualityChecks?: QualityCheck[];
+  validation?: ValidationResponse;
+  customValidation?: {
+    valid?: boolean;
+    errors?: string[];
+    metrics?: Record<string, any>;
+  } | null;
+  error?: string;
 }
 
 export class LLMService {
@@ -39,6 +109,44 @@ export class LLMService {
 
   setApiKey(key: string) {
     this.apiKey = key;
+  }
+
+  /**
+   * Generate a transformation plan from prompt + schema context
+   */
+  async planTransform(request: PlanTransformRequest): Promise<PlanTransformResponse> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/plan-transform`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          apiKey: this.apiKey,
+          ...request,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        return {
+          success: false,
+          error: result.error || result?.detail?.error || 'Failed to generate plan',
+        };
+      }
+
+      return {
+        success: true,
+        plan: result.plan,
+      };
+    } catch (error) {
+      console.error('Plan transform error:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Network error',
+      };
+    }
   }
 
   /**
@@ -106,6 +214,40 @@ export class LLMService {
         columnsUsed: [],
         columnsCreated: [],
         errors: [error instanceof Error ? error.message : 'Validation failed'],
+      };
+    }
+  }
+
+  /**
+   * Run transform code with quality checks and validation gate
+   */
+  async runTransformPipeline(request: {
+    code: string;
+    sampleData: Record<string, any>[];
+    schema: {
+      tableName: string;
+      columns: { name: string; type: string }[];
+    };
+    qualityChecks?: QualityCheck[];
+    prompt?: string;
+    plan?: TransformPlan;
+  }): Promise<RunTransformPipelineResponse> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/run-transform-pipeline`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(request),
+      });
+
+      return await response.json();
+    } catch (error) {
+      console.error('Run transform pipeline error:', error);
+      return {
+        success: false,
+        status: 'error',
+        error: error instanceof Error ? error.message : 'Pipeline execution failed',
       };
     }
   }

@@ -22,6 +22,7 @@ const Modules = () => {
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [editingModule, setEditingModule] = useState<any>(null);
   const [formData, setFormData] = useState({ name: "", description: "" });
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
 
   if (!project) {
     return <div>Project not found</div>;
@@ -156,8 +157,12 @@ const Modules = () => {
             {project.modules.map((module) => (
               <Card
                 key={module.id}
-                className={`rounded-lg border text-card-foreground shadow-sm transition-all duration-200 cursor-pointer hover:shadow-lg hover:border-blue-300`}
-                onClick={() => isPlanningContext ? navigate(`/development?projectId=${project.id}&moduleId=${module.id}&createTestCase=true`) : navigate(`/projects/${project.id}/modules/${module.id}`)}
+                className={`rounded-lg border text-card-foreground shadow-sm transition-all duration-200 cursor-pointer hover:shadow-lg bg-white ${
+                  selectedModuleId === module.id 
+                    ? 'border-blue-500 ring-2 ring-blue-500' 
+                    : 'border-gray-200 hover:border-blue-300'
+                }`}
+                onClick={() => setSelectedModuleId(module.id)}
               >
                 <div className="flex flex-col space-y-1.5 p-6 pb-3">
                   <div className="flex items-center justify-between">
@@ -212,7 +217,8 @@ const Modules = () => {
             {!isPlanningContext && !isReadOnly && (
               <Button
                 className="bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-600 hover:to-emerald-600"
-                disabled={project.modules.length === 0}
+                disabled={!selectedModuleId}
+                onClick={() => selectedModuleId && navigate(`/projects/${projectId}/modules/${selectedModuleId}`)}
               >
                 Next: Test Cases →
               </Button>
