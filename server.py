@@ -6,7 +6,7 @@ except Exception:
     configure = None
     _HAS_GENERATIVEAI = False
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -563,7 +563,7 @@ async def execute_migration(request: MigrationRequest):
             validation_summary = {"status": "skipped", "details": []}
             history_entry = {
                 "id": uuid.uuid4().hex,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "sourceTable": request.sourceTable,
                 "targetTable": request.targetTable,
                 "sourceRows": 0,
@@ -628,7 +628,14 @@ async def execute_migration(request: MigrationRequest):
                     elif transform_type == 'split':
                         if source_value and isinstance(source_value, str):
                             delimiter = transform.get('delimiter', ' ')
-                            part_index = transform.get('partIndex', 0)
+                            part_index = transform.get('partIndex')
+                            if part_index is None:
+                                # Smart defaults for common full-name mappings
+                                target_col = str(mapping.get('targetColumn') or '').lower()
+                                if 'last' in target_col:
+                                    part_index = 1
+                                else:
+                                    part_index = 0
                             parts = source_value.split(delimiter)
                             target_value = parts[part_index] if part_index < len(parts) else None
                     elif transform_type == 'concat':
@@ -768,7 +775,7 @@ async def execute_migration(request: MigrationRequest):
 
         history_entry = {
             "id": uuid.uuid4().hex,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "sourceTable": request.sourceTable,
             "targetTable": request.targetTable,
             "sourceRows": len(source_data),
@@ -803,7 +810,7 @@ async def execute_migration(request: MigrationRequest):
         print(f'Migration error: {e}')
         history_entry = {
             "id": uuid.uuid4().hex,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "sourceTable": request.sourceTable,
             "targetTable": request.targetTable,
             "sourceRows": 0,
@@ -1424,7 +1431,7 @@ async def test_transform(request: TestTransformRequest):
 async def run_transform_pipeline(request: RunTransformPipelineRequest):
     """Run transform with validation gate and quality checks."""
     run_id = uuid.uuid4().hex
-    started_at = datetime.utcnow().isoformat()
+    started_at = datetime.now(timezone.utc).isoformat()
     code_hash = hashlib.sha256((request.code or "").encode("utf-8")).hexdigest()
 
     validation = validate_transform_code(request.code, request.schema)

@@ -228,11 +228,30 @@ const Migration = () => {
     setColumnMappings(columnMappings.filter((m) => m.id !== id));
   };
 
+  const getDefaultSplitPartIndex = (targetColumn: string) => {
+    return targetColumn.toLowerCase().includes("last") ? 1 : 0;
+  };
+
   const updateMapping = (id: string, field: keyof ColumnMapping, value: any) => {
     setColumnMappings(
-      columnMappings.map((m) =>
-        m.id === id ? { ...m, [field]: value } : m
-      )
+      columnMappings.map((m) => {
+        if (m.id !== id) return m;
+
+        const updated = { ...m, [field]: value } as ColumnMapping;
+
+        if (
+          field === "targetColumn" &&
+          updated.transform?.type === "split" &&
+          (updated.transform.partIndex === undefined || updated.transform.partIndex === null)
+        ) {
+          updated.transform = {
+            ...updated.transform,
+            partIndex: getDefaultSplitPartIndex(String(value || "")),
+          };
+        }
+
+        return updated;
+      })
     );
   };
 
@@ -297,6 +316,9 @@ const Migration = () => {
         transform
       }));
 
+      const sourceSchemaColumns = new Set((sourceSchema?.columns || []).map((c) => c.name));
+      const targetSchemaColumns = new Set((targetSchema?.columns || []).map((c) => c.name));
+
       const sourceColumns = [
         ...new Set(
           columnMappings
@@ -304,19 +326,25 @@ const Migration = () => {
               const base = mapping.sourceColumn;
               const extra =
                 mapping.transform?.columns && Array.isArray(mapping.transform.columns)
-                  ? mapping.transform.columns
+                  ? mapping.transform.columns.filter((col) => sourceSchemaColumns.has(col))
                   : [];
               return [base, ...extra];
             })
-            .filter(Boolean)
+            .filter((col): col is string => Boolean(col) && sourceSchemaColumns.has(col))
         ),
       ];
-      const targetColumns = [...new Set(columnMappings.map((mapping) => mapping.targetColumn).filter(Boolean))];
+      const targetColumns = [
+        ...new Set(
+          columnMappings
+            .map((mapping) => mapping.targetColumn)
+            .filter((col): col is string => Boolean(col) && targetSchemaColumns.has(col))
+        ),
+      ];
       const sourceQuery = sourceColumns.length
         ? `SELECT ${sourceColumns.map((col) => `[${col}]`).join(", ")} FROM [${selectedSourceTable}]`
         : `SELECT * FROM [${selectedSourceTable}]`;
       const targetQuery = targetColumns.length
-        ? `SELECT ${targetColumns.join(", ")} FROM [${selectedTargetTable}]`
+        ? `SELECT ${targetColumns.map((col) => `[${col}]`).join(", ")} FROM [${selectedTargetTable}]`
         : `SELECT * FROM [${selectedTargetTable}]`;
 
       const migrationSummary: MigrationSummary = {
@@ -633,7 +661,15 @@ const Migration = () => {
                         if (value === "none") {
                           updateTransform(mapping.id, undefined);
                         } else {
-                          updateTransform(mapping.id, { type: value });
+                          if (value === "split") {
+                            updateTransform(mapping.id, {
+                              type: "split",
+                              delimiter: " ",
+                              partIndex: getDefaultSplitPartIndex(mapping.targetColumn || ""),
+                            });
+                          } else {
+                            updateTransform(mapping.id, { type: value });
+                          }
                         }
                       }}
                     >
@@ -671,11 +707,11 @@ const Migration = () => {
                         <Input
                           type="number"
                           placeholder="0"
-                          value={mapping.transform.partIndex || ""}
+                          value={mapping.transform.partIndex ?? ""}
                           onChange={(e) =>
                             updateTransform(mapping.id, {
                               ...mapping.transform,
-                              partIndex: parseInt(e.target.value) || 0,
+                              partIndex: e.target.value === "" ? 0 : parseInt(e.target.value, 10) || 0,
                             })
                           }
                         />
@@ -744,6 +780,37 @@ const Migration = () => {
             </div>
           )}
         </Card>
+
+        {/* Action Buttons */}
+        <div className="flex justify-end gap-2 mb-8">
+          <Button
+            size="lg"
+            disabled={!sourceConnection || !targetConnection || !selectedSourceTable || !selectedTargetTable || columnMappings.length === 0 || migrating}
+            onClick={executeMigration}
+            className="gap-2"
+          >
+            {migrating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Migrating...
+              </>
+            ) : (
+              <>
+                <Play className="h-4 w-4" />
+                Execute Migration
+              </>
+            )}
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={() => navigate("/connections")}
+            className="gap-2"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Connections
+          </Button>
+        </div>
 
         {/* Migration Result */}
         {migrationResult && (
@@ -848,36 +915,6 @@ const Migration = () => {
           )}
         </Card>
 
-        {/* Action Buttons */}
-        <div className="flex justify-between">
-          <Button
-            variant="outline"
-            size="lg"
-            onClick={() => navigate("/connections")}
-            className="gap-2"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Connections
-          </Button>
-          <Button
-            size="lg"
-            disabled={!sourceConnection || !targetConnection || !selectedSourceTable || !selectedTargetTable || columnMappings.length === 0 || migrating}
-            onClick={executeMigration}
-            className="gap-2"
-          >
-            {migrating ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Migrating...
-              </>
-            ) : (
-              <>
-                <Play className="h-4 w-4" />
-                Execute Migration
-              </>
-            )}
-          </Button>
-        </div>
       </div>
     </div>
   );

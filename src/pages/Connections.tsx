@@ -36,10 +36,14 @@ const Connections = () => {
       }
     } catch (error) {
       console.error(`${type} connection failed:`, error);
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : `Failed to connect to ${type} database. Please check your credentials.`;
 
       toast({
         title: "Connection Failed",
-        description: `Failed to connect to ${type} database. Please check your credentials.`,
+        description: errorMessage,
         variant: "destructive",
       });
     } finally {

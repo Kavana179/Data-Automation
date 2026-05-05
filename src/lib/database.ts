@@ -38,6 +38,19 @@ export class DatabaseService {
   private connectedCredentials: DatabaseCredentials | null = null;
   private readonly API_BASE_URL = '/api';
 
+  private async parseJsonResponse(response: Response): Promise<any> {
+    const raw = await response.text();
+    if (!raw) {
+      return null;
+    }
+
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
   async connect(credentials: DatabaseCredentials): Promise<boolean> {
     // Basic validation - ensure all fields are provided
     if (!credentials.host || !credentials.port || !credentials.database ||
@@ -61,9 +74,17 @@ export class DatabaseService {
         body: JSON.stringify(credentials),
       });
 
-      const result = await response.json();
+      const result = await this.parseJsonResponse(response);
 
-      if (!result.success) {
+      if (!response.ok) {
+        const errorMessage =
+          result?.error ||
+          result?.message ||
+          `Connection API request failed (${response.status} ${response.statusText})`;
+        throw new Error(errorMessage);
+      }
+
+      if (!result?.success) {
         throw new Error(result.error || 'Connection failed');
       }
 
