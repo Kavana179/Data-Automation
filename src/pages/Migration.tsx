@@ -17,7 +17,7 @@ interface ColumnMapping {
   sourceColumn: string;
   targetColumn: string;
   transform?: {
-    type: 'split' | 'concat' | 'uppercase' | 'lowercase' | 'trim' | 'substring' | 'typecast' | 'constant' | 'conditional';
+    type: 'split' | 'concat' | 'uppercase' | 'lowercase' | 'trim' | 'substring' | 'typecast' | 'constant' | 'conditional' | 'filter' | 'aggregate';
     [key: string]: any;
   };
 }
@@ -39,6 +39,8 @@ const transformTypes = [
   { value: "constant", label: "Constant Value", icon: "#" },
   { value: "sort_asc", label: "Sort Ascending", icon: "↑" },
   { value: "sort_desc", label: "Sort Descending", icon: "↓" },
+  { value: "filter", label: "Filter", icon: "F" },
+  { value: "aggregate", label: "Aggregation", icon: "Σ" },
 ];
 
 const statusBadgeStyles: Record<MigrationHistoryItem['status'], string> = {
@@ -293,7 +295,7 @@ const Migration = () => {
           sourceColumn,
           targetColumn,
           transform: transform ? {
-            type: transform.type as 'split' | 'concat' | 'uppercase' | 'lowercase' | 'trim' | 'substring' | 'typecast' | 'constant' | 'conditional',
+            type: transform.type as 'split' | 'concat' | 'uppercase' | 'lowercase' | 'trim' | 'substring' | 'typecast' | 'constant' | 'conditional' | 'filter' | 'aggregate',
             ...transform
           } : undefined,
         })),
@@ -765,6 +767,93 @@ const Migration = () => {
                       </div>
                     </div>
                   )}
+                
+                  {mapping.transform?.type === "filter" && (
+                    <div className="mt-2 flex gap-2">
+                      
+                      <select 
+                        value={mapping.transform?.operator || "equals"}
+                        onChange={(e) =>
+                          updateMapping(
+                            mapping.id,
+                            "transform", {
+                              ...mapping.transform,
+                              operator: e.target.value,
+                            }
+                        )
+                      }
+                      className="border p-2 rounded"
+                    >
+                      <option value="equals">Equals</option>
+                      <option value="greater_than">Greater Than</option>
+                      <option value="less_than">Less Than</option>
+                    </select>
+
+                    <input
+                      type="text"
+                      placeholder="Enter value"
+                      value={mapping.transform?.value || ""}
+                      onChange={(e) =>
+                        updateMapping(
+                          mapping.id,
+                          "transform",{
+                            ...mapping.transform,
+                            value: e.target.value,
+                          }
+                        )
+                      }
+                
+                   className="border p-2 rounded"
+                    />
+                  </div>
+                )}
+
+                {mapping.transform?.type === "aggregate" && (
+                  <div className="mt-2 flex gap-2">
+                    
+                    <select
+                      value={mapping.transform?.aggregateType || "sum"}
+                      onChange={(e) =>
+                        updateMapping(
+                          mapping.id,
+                          "transform",
+                          {
+                            ...mapping.transform,
+                            aggregateType: e.target.value,
+                          }
+                        )
+                      }
+                    >
+                      <option value="sum">SUM</option>
+                      <option value="avg">AVG</option>
+                      <option value="count">COUNT</option>
+                      <option value="min">MIN</option>
+                      <option value="max">MAX</option>
+                    </select>
+
+                    <select
+                      value={mapping.transform?.groupByColumn || ""}
+                      onChange={(e) =>
+                        updateMapping(
+                          mapping.id,
+                          "transform",
+                          {
+                            ...mapping.transform,
+                            groupByColumn: e.target.value,
+                          }
+                        )
+                      }
+                    >
+                      {sourceSchema?.columns.map((col) => (
+                        <option key={col.name} value={col.name}>
+                          {col.name}
+                        </option>
+                      ))}
+                    </select>
+                    
+                  </div>
+                )}
+              
 
                   {/* Remove Button */}
                   <Button

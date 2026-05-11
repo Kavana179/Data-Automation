@@ -20,34 +20,34 @@ import { useDatabase } from "@/lib/DatabaseContext";
 import CodePreview from "@/components/CodePreview";
 import { BeforeAfterPreview } from "@/components/DataPreview";
 import { ProgressSteps } from "@/components/ProgressSteps";
-
+ 
 const TransformAssistant = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { sourceConnection } = useDatabase();
-
+ 
   const [sourceTables, setSourceTables] = useState<string[]>([]);
   const [selectedTable, setSelectedTable] = useState<string>("");
   const [schema, setSchema] = useState<{ tableName: string; columns: { name: string; type: string }[] } | null>(null);
   const [sampleData, setSampleData] = useState<Record<string, any>[]>([]);
   const [validationDataMode, setValidationDataMode] = useState<"table" | "custom">("table");
   const [customDataText, setCustomDataText] = useState<string>("[]");
-
+ 
   const [prompt, setPrompt] = useState("");
   const [plan, setPlan] = useState<TransformPlan | null>(null);
   const [isPlanning, setIsPlanning] = useState(false);
-
+ 
   const [generatedCode, setGeneratedCode] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [validation, setValidation] = useState<ValidationResponse | null>(null);
-
+ 
   const [isRunningPipeline, setIsRunningPipeline] = useState(false);
   const [pipelineResult, setPipelineResult] = useState<RunTransformPipelineResponse | null>(null);
   const [testResults, setTestResults] = useState<Record<string, any>[] | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
-
+ 
   const [activeStep, setActiveStep] = useState(1);
-
+ 
   const getValidationInputData = (): Record<string, any>[] => {
     if (validationDataMode === "table") return sampleData;
     try {
@@ -58,7 +58,7 @@ const TransformAssistant = () => {
       return [];
     }
   };
-
+ 
   const getCustomDataParseError = (): string | null => {
     if (validationDataMode !== "custom") return null;
     try {
@@ -73,7 +73,7 @@ const TransformAssistant = () => {
   };
   const customDataParseError = getCustomDataParseError();
   const validationInputData = customDataParseError ? [] : getValidationInputData();
-
+ 
   const steps = [
     { id: 1, title: "Choose Data", description: "Select source table" },
     { id: 2, title: "Plan", description: "Describe ETL goal" },
@@ -81,7 +81,7 @@ const TransformAssistant = () => {
     { id: 4, title: "Validate", description: "Run gate checks" },
     { id: 5, title: "Approve", description: "Ready for migration" },
   ];
-
+ 
   const completedSteps = [
     ...(selectedTable ? [1] : []),
     ...(plan ? [2] : []),
@@ -89,7 +89,7 @@ const TransformAssistant = () => {
     ...(pipelineResult?.status === "pass" ? [4] : []),
     ...(pipelineResult?.status === "pass" ? [5] : []),
   ];
-
+ 
   useEffect(() => {
     const loadTables = async () => {
       if (!sourceConnection) return;
@@ -102,7 +102,7 @@ const TransformAssistant = () => {
     };
     loadTables();
   }, [sourceConnection]);
-
+ 
   useEffect(() => {
     const loadSchema = async () => {
       if (!selectedTable || !sourceConnection) return;
@@ -115,7 +115,7 @@ const TransformAssistant = () => {
     };
     loadSchema();
   }, [selectedTable, sourceConnection]);
-
+ 
   useEffect(() => {
     const loadSampleData = async () => {
       if (!selectedTable || !sourceConnection) return;
@@ -130,7 +130,7 @@ const TransformAssistant = () => {
     };
     loadSampleData();
   }, [selectedTable, sourceConnection]);
-
+ 
   useEffect(() => {
     const apiKey = localStorage.getItem("gemini_api_key");
     if (apiKey) {
@@ -144,7 +144,7 @@ const TransformAssistant = () => {
       navigate("/settings");
     }
   }, [navigate, toast]);
-
+ 
   const resetFromPlan = () => {
     setPlan(null);
     setGeneratedCode("");
@@ -154,7 +154,7 @@ const TransformAssistant = () => {
     setTestError(null);
     setValidationDataMode("table");
   };
-
+ 
   const validateCode = async (code: string) => {
     if (!schema) return;
     try {
@@ -167,20 +167,20 @@ const TransformAssistant = () => {
       console.error("Validation error:", error);
     }
   };
-
+ 
   const handlePlan = async () => {
     if (!prompt.trim() || !schema) return;
-
+ 
     setIsPlanning(true);
     resetFromPlan();
-
+ 
     try {
       const result = await llmService.planTransform({
         prompt,
         sourceSchema: schema,
         sampleData,
       });
-
+ 
       if (result.success && result.plan) {
         setPlan(result.plan);
         setActiveStep(3);
@@ -206,28 +206,27 @@ const TransformAssistant = () => {
       setIsPlanning(false);
     }
   };
-
+ 
   const handleGenerate = async () => {
     if (!prompt.trim() || !schema || !plan) return;
-
+ 
     setIsGenerating(true);
     setGeneratedCode("");
     setValidation(null);
     setPipelineResult(null);
     setTestResults(null);
     setTestError(null);
-
+ 
     try {
       const result: TransformResponse = await llmService.generateTransform({
         prompt,
         schema,
         plan,
       });
-
+ 
       if (result.success) {
         setGeneratedCode(result.code);
         await validateCode(result.code);
-        setActiveStep(4);
         toast({
           title: "Code Generated",
           description: "Transformation code has been generated successfully",
@@ -250,7 +249,7 @@ const TransformAssistant = () => {
       setIsGenerating(false);
     }
   };
-
+ 
   const handleRunPipeline = async () => {
     if (!generatedCode || validationInputData.length === 0 || !schema) {
       toast({
@@ -260,12 +259,12 @@ const TransformAssistant = () => {
       });
       return;
     }
-
+ 
     setIsRunningPipeline(true);
     setPipelineResult(null);
     setTestResults(null);
     setTestError(null);
-
+ 
     try {
       const result = await llmService.runTransformPipeline({
         code: generatedCode,
@@ -275,16 +274,15 @@ const TransformAssistant = () => {
         prompt,
         plan: plan || undefined,
       });
-
+ 
       setPipelineResult(result);
       if (result.success && result.results) {
         setTestResults(result.results);
       } else if (result.success && result.preview) {
         setTestResults(result.preview);
       }
-
+ 
       if (result.success && result.status === "pass") {
-        setActiveStep(5);
         toast({
           title: "Validation Passed",
           description: `All quality checks passed on ${validationInputData.length} input rows.`,
@@ -315,7 +313,7 @@ const TransformAssistant = () => {
       setIsRunningPipeline(false);
     }
   };
-
+ 
   const handleEditCode = (newCode: string) => {
     setGeneratedCode(newCode);
     setPipelineResult(null);
@@ -323,7 +321,7 @@ const TransformAssistant = () => {
     setTestError(null);
     validateCode(newCode);
   };
-
+ 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-cyan-50/40">
       <div className="max-w-6xl mx-auto px-6 py-8">
@@ -343,11 +341,11 @@ const TransformAssistant = () => {
             </div>
           </div>
         </Card>
-
+ 
         <Card className="p-5 mb-6">
           <ProgressSteps steps={steps} currentStep={activeStep} completedSteps={completedSteps} />
         </Card>
-
+ 
         {!sourceConnection && (
           <Card className="p-4 mb-6 bg-yellow-50 border-yellow-200">
             <div className="flex items-center gap-2 text-yellow-800">
@@ -358,7 +356,7 @@ const TransformAssistant = () => {
             </div>
           </Card>
         )}
-
+ 
         {activeStep === 1 && (
           <Card className="p-6">
             <h3 className="font-semibold mb-4">Step 1: Choose Source Table</h3>
@@ -400,7 +398,7 @@ const TransformAssistant = () => {
             </div>
           </Card>
         )}
-
+ 
         {activeStep === 2 && (
           <Card className="p-6">
             <h3 className="font-semibold mb-4">Step 2: Describe ETL Rule and Generate Plan</h3>
@@ -452,7 +450,7 @@ const TransformAssistant = () => {
             </div>
           </Card>
         )}
-
+ 
         {activeStep === 3 && (
           <Card className="p-6">
             <h3 className="font-semibold mb-4">Step 3: Generate Code From Plan</h3>
@@ -506,10 +504,25 @@ const TransformAssistant = () => {
                   isGenerating={isGenerating}
                 />
               )}
+              {validation && (
+                <Card className={`p-4 ${validation.valid ? "bg-green-50 border-green-200" : "bg-red-50 border-red-200"}`}>
+                  <div className="flex items-center gap-2">
+                    {validation.valid ? <CheckCircle className="h-5 w-5 text-green-600" /> : <AlertCircle className="h-5 w-5 text-red-600" />}
+                    <span className={`font-medium ${validation.valid ? "text-green-800" : "text-red-800"}`}>
+                      {validation.valid ? "Code is valid" : "Code has issues"}
+                    </span>
+                  </div>
+                  {validation.errors && validation.errors.length > 0 && (
+                    <ul className="mt-2 text-sm text-red-700 list-disc list-inside">
+                      {validation.errors.map((err, i) => <li key={i}>{err}</li>)}
+                    </ul>
+                  )}
+                </Card>
+              )}
             </div>
           </Card>
         )}
-
+ 
         {activeStep === 4 && (
           <div className="space-y-6">
             {schema && (
@@ -629,7 +642,7 @@ const TransformAssistant = () => {
             )}
           </div>
         )}
-
+ 
         {activeStep === 5 && (
           <Card className="p-6 bg-green-50 border-green-200">
             <h3 className="font-semibold mb-2 text-green-900">Step 5: Approve for Migration</h3>
@@ -650,7 +663,7 @@ const TransformAssistant = () => {
             </Button>
           </Card>
         )}
-
+ 
         <div className="mt-6 flex items-center justify-between">
           <Button variant="outline" onClick={() => setActiveStep((s) => Math.max(1, s - 1))} disabled={activeStep === 1}>
             <ArrowLeft className="h-4 w-4 mr-2" />
@@ -674,5 +687,5 @@ const TransformAssistant = () => {
     </div>
   );
 };
-
+ 
 export default TransformAssistant;

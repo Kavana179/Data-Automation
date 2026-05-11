@@ -594,6 +594,7 @@ async def execute_migration(request: MigrationRequest):
         transformed_data = []
         for row in source_rows:
             transformed_row = {}
+            skip_row = False
             for mapping in request.columnMappings:
                 source_value = row.get(mapping.get('sourceColumn'))
                 target_value = source_value
@@ -659,11 +660,91 @@ async def execute_migration(request: MigrationRequest):
                         # Sort is applied to the entire dataset, not individual rows
                         # This is handled separately after all transformations
                         target_value = source_value
+                    #---------------------
+                    elif transform_type == 'filter':
+                        operator = transform.get('operator')
+                        filter_value = transform.get('value')
+
+                        if isinstance(source_value, (int , float)):
+            
+                            if operator == 'equals':
+                                if source_value != float(filter_value):
+                                    skip_row = True
+                            elif operator == 'greater_than':
+                                if source_value <= float(filter_value):
+                                    skip_row = True
+                            elif operator == 'less_than':
+                                if source_value >= float(filter_value):
+                                    skip_row = True
+                        else:
+                        
+                            if str(source_value).strip().lower() != str(filter_value).strip().lower():
+                                skip_row = True
+                    #----------
 
                 transformed_row[mapping.get('targetColumn')] = target_value
-            transformed_data.append(transformed_row)
+            if skip_row:
+                continue
+            transformed_data.append(transformed_row) 
 
         print(f'Transformed {len(transformed_data)} rows')
+
+        # Aggregation logic
+        aggregate_mapping = None
+
+        for mapping in request.columnMappings:
+            transform = mapping.get('transform', {})
+
+            if transform.get('type') == 'aggregate':
+                aggregate_mapping = mapping
+                break
+
+        if aggregate_mapping:
+            
+            aggregate_type = aggregate_mapping['transform'].get('aggregateType' , 'sum')
+
+            group_by_column = aggregate_mapping['transform'].get('groupByColumn')
+
+            source_column = aggregate_mapping.get('sourceColumn')
+            target_column = aggregate_mapping.get('targetColumn')
+
+            grouped_data = {}
+
+            for row in transformed_data:
+                key = row.get(group_by_column)
+
+                if key not in grouped_data:
+                    grouped_data[key] = []
+
+                grouped_data[key].append(
+                    float(row.get(target_column, 0))
+                )
+
+            aggregated_result = []
+
+            for key, values in grouped_data.items():
+                
+                if aggregate_type == 'sum':
+                    agg_value = sum(values)
+
+                elif aggregate_type == 'avg':
+                    agg_value = sum(values) / len(values)
+
+                elif aggregate_type == 'count':
+                    agg_value = len(values)
+
+                elif aggregate_type == 'min':
+                    agg_value = min(values)
+
+                elif aggregate_type == 'max':
+                    agg_value = max(values)
+
+                aggregated_result.append({
+                    group_by_column: key,
+                    target_column: agg_value
+                })
+
+            transformed_data = aggregated_result
 
         # Check if sorting is requested
         sort_mapping = None

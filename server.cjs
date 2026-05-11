@@ -502,6 +502,45 @@ app.post('/api/execute-migration', async (req, res) => {
               // Sort is applied to the entire dataset, not individual rows
               targetValue = sourceValue;
               break;
+
+            case 'filter':
+              const operator = mapping.transform.operator;
+              const filterValue = mapping.transform.value;
+
+              let shouldKeep = true;
+              switch (operator) {
+                case 'equals':
+                  shouldKeep =
+                    String(sourceValue).toLowerCase() ===
+                    String(filterValue).toLowerCase();
+                  break;
+
+                case 'greater_than':
+                  shouldKeep =
+                    Number(sourceValue) > Number(filterValue);
+                  break;
+
+                case 'less_than':
+                  shouldKeep =
+                    Number(sourceValue) < Number(filterValue);
+                  break;
+
+                default:
+                  shouldKeep = true;
+              }
+
+  // mark row to skip
+              if (!shouldKeep) {
+                row.__skip = true;
+              }
+
+              targetValue = sourceValue;
+              break;
+
+            case 'aggregate':
+              
+              targetValue = sourceValue;
+              break;
           }
         }
         
